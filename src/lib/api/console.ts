@@ -191,7 +191,7 @@ export type AdminOverviewCounts = {
 
 export type AdminRecentActivity = { audit: ConsoleAudit[]; appointments: ConsoleAppointment[]; leads: ConsoleLead[]; incidents: ConsoleIncident[] };
 export type AdminAppointmentsLeads = {
-  appointments: { id: string; business_id: string; created_at: string; status: string }[];
+  appointments: ConsoleAppointment[];
   leads: { id: string; business_id: string; created_at: string; stage: string }[];
 };
 

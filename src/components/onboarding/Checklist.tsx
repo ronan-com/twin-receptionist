@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check, Compass, PlayCircle, X } from "lucide-react";
@@ -52,7 +52,7 @@ export function useGetStartedItems(enabled: boolean) {
         ? [
             {
               key: "connect-phone",
-              title: "Connect your phone provider",
+              title: "Connect your phone service",
               hint: phoneNeeded ? `${PHONE_NEEDED}: paste your Telnyx API key in Connections.` : "Your phone account is connected.",
               done: !phoneNeeded,
               to: "/admin/connections",
@@ -133,6 +133,7 @@ function ItemLink({ item, companyId, className, children }: { item: Item; compan
 }
 
 export function GetStartedChecklist() {
+  const [showAll, setShowAll] = useState(false);
   const gs = useGetStarted();
   const { items, loading, firstCompanyId } = useGetStartedItems(Boolean(gs && !gs.dismissed));
   if (!gs || gs.dismissed) return null;
@@ -152,10 +153,10 @@ export function GetStartedChecklist() {
         <div className="flex items-start gap-3 pr-8">
           <div className="min-w-0 flex-1">
             <h2 id="gs-heading" className="text-[15px] font-semibold tracking-[-0.01em] text-ink">
-              {all ? "You're all set" : `Get started with ${PRODUCT}`}
+              {all ? "You're all set" : "Finish setting up"}
             </h2>
             <p className="mt-0.5 text-[12.5px] text-ink-muted">
-              {all ? "Everything on the list is done. You can close this card." : `${items.length} steps to your first live receptionist. We tick each one as you go.`}
+              {all ? "Everything on the list is done. You can close this card." : "Take it one step at a time. Your progress is saved as you go."}
             </p>
           </div>
           <button
@@ -193,7 +194,7 @@ export function GetStartedChecklist() {
       </div>
 
       <ul className="divide-y divide-hairline">
-        {items.map((item, idx) => (
+        {items.map((item, idx) => showAll || all || idx === next ? (
           <li
             key={item.key}
             data-gs-item={item.key}
@@ -241,8 +242,9 @@ export function GetStartedChecklist() {
               </ItemLink>
             </div>
           </li>
-        ))}
+        ) : null)}
       </ul>
+      {!all && <button type="button" className="block px-5 py-3 text-[13px] font-medium text-indigo" onClick={() => setShowAll((current) => !current)}>{showAll ? "Show my next step" : "See all setup steps"}</button>}
     </section>
   );
 }

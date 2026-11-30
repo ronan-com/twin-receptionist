@@ -10,7 +10,7 @@ import type { SignedIn } from "@/lib/api/auth";
 // Until then the console says so at the top, and every "New receptionist" is switched off with the
 // same message and a link. Business users (clients) never see any of it.
 
-export const PHONE_NEEDED = "Connect your phone provider to start making receptionists";
+export const PHONE_NEEDED = "Connect your phone service";
 
 /** No phone account yet on a single-agency install (session.telnyx is "none" only when nothing is connected). */
 export const phoneKeyNeeded = (s: Pick<SignedIn, "singleAgency" | "console" | "telnyx"> | null | undefined): boolean =>
@@ -31,11 +31,11 @@ export function ConnectPhoneBanner() {
     <div className="border-b border-[#ffe1b0] bg-[#fff9ee] px-4 py-2.5 text-[12.5px] text-[#8a4b00]" data-banner="connect-phone">
       <div className="mx-auto flex max-w-[1400px] flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <span>
-          <span className="font-semibold">{PHONE_NEEDED}.</span> Paste your Telnyx API key once Telnyx has approved your account. Until then you can set up your brand, team and clients.
+          <span className="font-semibold">{PHONE_NEEDED}.</span> Open your connected accounts to finish the phone setup. You can add customer details while you wait for approval.
         </span>
         <Button asChild size="sm" className="h-7 shrink-0 self-start text-[12px] sm:self-auto">
           <Link to="/admin/connections" data-cta="connect-phone">
-            <Plug className="mr-1 h-3.5 w-3.5" /> Open Connections
+            <Plug className="mr-1 h-3.5 w-3.5" /> Connect phone service
           </Link>
         </Button>
       </div>
@@ -70,9 +70,9 @@ export function ConnectPhoneFirst() {
         <Plug className="h-5 w-5" />
       </span>
       <h1 className="mt-3 text-[18px] font-semibold text-ink">{PHONE_NEEDED}</h1>
-      <p className="mt-1 text-[13px] text-ink-muted">Receptionists answer on your own phone account. Paste your Telnyx API key in Connections and you can make your first one straight away.</p>
+      <p className="mt-1 text-[13px] text-ink-muted">Your phone service lets the receptionist answer calls. Open your connected accounts to finish this step. Your setup provider can help if you get stuck.</p>
       <Button asChild className="mt-4">
-        <Link to="/admin/connections">Open Connections</Link>
+        <Link to="/admin/connections">Connect phone service</Link>
       </Button>
     </div>
   );

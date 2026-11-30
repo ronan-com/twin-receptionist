@@ -147,11 +147,11 @@ function ClientsPage() {
     <div className="space-y-5" data-page="admin-clients">
       <PageHeader
         eyebrow={platform ? "Platform console" : "Agency console"}
-        title="Clients"
+        title={platform ? "Clients" : "Customers"}
         description={
           platform
             ? "Every company on the platform, the agency that looks after it, and its automations."
-            : "The companies you look after. Open one to see its receptionists, automations, calls and customers."
+            : "The businesses you look after. Open one to manage its receptionist."
         }
         actions={
           <>
@@ -170,8 +170,8 @@ function ClientsPage() {
             </Button>
             {!readOnly ? (
               <>
-                <Button variant="outline" size="sm" className="h-8 text-[12.5px]" onClick={() => { setMode("self"); setAdding(true); }} data-action="add-client">
-                  <Building2 className="mr-1.5 h-3.5 w-3.5" /> Add client
+                <Button variant={platform ? "outline" : "default"} size="sm" className="h-8 text-[12.5px]" onClick={() => { setMode("self"); setAdding(true); }} data-action="add-client">
+                  <Building2 className="mr-1.5 h-3.5 w-3.5" /> {platform ? "Add client" : "Add a customer"}
                 </Button>
                 {canManage && !platform ? <Button variant="outline" size="sm" className="h-8 text-[12.5px]" onClick={() => { setMode("link"); setAdding(true); }} data-action="invite-client">Invite client to set up</Button> : null}
                 <NeedsPhone className="h-8 text-[12.5px]" label={<><Plus className="mr-1.5 h-3.5 w-3.5" /> New receptionist</>}>
@@ -187,6 +187,8 @@ function ClientsPage() {
         }
       />
 
+      <details className="dashboard-more">
+      <summary>Customer activity</summary>
       <MetricGrid cols={5}>
         <MetricCard label="Clients" value={fmtNumber(stats.total)} hint="Excluding demo" icon={Building2} loading={q.isPending} />
         <MetricCard label="Receptionists" value={fmtNumber(stats.receptionists)} loading={q.isPending} />
@@ -194,6 +196,7 @@ function ClientsPage() {
         <MetricCard label="With a number" value={fmtNumber(stats.numbers)} loading={q.isPending} />
         <MetricCard label="Shared with customers" value={fmtNumber(stats.shared)} loading={q.isPending} />
       </MetricGrid>
+      </details>
 
       {q.error ? <ErrorState message={(q.error as Error).message} onRetry={() => void q.refetch()} /> : null}
 
@@ -293,8 +296,8 @@ function ClientsPage() {
               }}
             >
               <DialogHeader>
-                <DialogTitle>Add a client</DialogTitle>
-                <DialogDescription>A company you look after.</DialogDescription>
+                <DialogTitle>{platform ? "Add a client" : "Add a customer"}</DialogTitle>
+                <DialogDescription>Enter the business details, then set up its receptionist.</DialogDescription>
               </DialogHeader>
               <div className="mt-4 grid gap-3">
                 <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How to set it up">

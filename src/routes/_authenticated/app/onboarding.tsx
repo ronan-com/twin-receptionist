@@ -38,7 +38,11 @@ import { NEUTRAL_DASHBOARD, PRODUCT } from "@/lib/app/product";
 // left, can be put off ("I'll finish later"), and finishing marks it done.
 
 export const Route = createFileRoute("/_authenticated/app/onboarding")({
-  head: () => ({ meta: [{ title: `Set up your receptionist — ${PRODUCT}` }] }),
+  validateSearch: (search: Record<string, unknown>): { step?: number } => {
+    const step = Number(search.step);
+    return { step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : undefined };
+  },
+  head: () => ({ meta: [{ title: `Set up your receptionist â€” ${PRODUCT}` }] }),
   component: OnboardingPage,
 });
 
@@ -106,8 +110,18 @@ function Wizard({ agent }: { agent: AgentRow }) {
   const id = ws.businessId!;
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const initialStep = Math.min(STEPS.length - 1, Math.max(0, agent.onboarding_step ?? 0));
-  const [step, setStep] = useState(initialStep);
+  const [initialStep] = useState(() => Math.min(STEPS.length - 1, Math.max(0, agent.onboarding_step ?? 0)));
+  const search = Route.useSearch();
+  const step = search.step ?? initialStep;
+  const go = (nextStep: number) => {
+    setError(null);
+    void navigate({ to: "/app/onboarding", search: { step: nextStep } });
+    window.scrollTo({ top: 0 });
+  };
+  // Give the resumed step its own URL so browser Back returns to the same step.
+  useEffect(() => {
+    if (search.step === undefined) void navigate({ to: "/app/onboarding", search: { step: initialStep }, replace: true });
+  }, [search.step, initialStep, navigate]);
   const [form, setForm] = useState<Form>(() => formOf(agent, ws.business));
   const [error, setError] = useState<string | null>(null);
   const voicesQ = useQuery({ queryKey: ["voices", "business", id], queryFn: () => getVoices(true, id), staleTime: 300_000 });
@@ -153,8 +167,7 @@ function Wizard({ agent }: { agent: AgentRow }) {
         void navigate({ to: "/app" });
       } else {
         if (["business", "hours", "services", "voice"].includes(STEPS[step].key)) toast.success("Saved", { description: agent.demo ? "Test receptionist: saved here only." : "Applied to your receptionist." });
-        setStep((s) => s + 1);
-        window.scrollTo({ top: 0 });
+        go(step + 1);
       }
     },
     onError: (e) => setError((e as Error).message),
@@ -282,7 +295,7 @@ function Wizard({ agent }: { agent: AgentRow }) {
         </Button>
         <div className="flex gap-2">
           {step > 0 ? (
-            <Button variant="outline" size="sm" onClick={() => setStep((s) => s - 1)} disabled={next.isPending}>
+            <Button variant="outline" size="sm" onClick={() => go(step - 1)} disabled={next.isPending}>
               Back
             </Button>
           ) : null}

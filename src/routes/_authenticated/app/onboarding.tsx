@@ -195,7 +195,7 @@ function Wizard({ agent }: { agent: AgentRow }) {
           <li key={s.key} aria-current={i === step ? "step" : undefined}>
             <button
               type="button"
-              onClick={() => i < step && setStep(i)}
+              onClick={() => i < step && go(i)}
               disabled={i >= step}
               className={cn("block h-1.5 w-full rounded-full", i < step ? "bg-indigo" : i === step ? "bg-indigo/60" : "bg-hairline", i < step && "cursor-pointer")}
               aria-label={`Step ${i + 1}: ${s.title}`}

@@ -29,6 +29,7 @@ export interface AppShellProps {
   banner?: ReactNode;
   notifications?: Omit<AlertItem, "id">[];
   children: ReactNode;
+  simple?: boolean;
 }
 
 export function isNavActive(item: NavItem, pathname: string) {
@@ -256,7 +257,7 @@ function BellMenu({ notifications }: { notifications: Notification[] }) {
   );
 }
 
-export function AppShell({ nav, variant, brandTo, sidebarHeader, topbarRight, banner, notifications = [], children }: AppShellProps) {
+export function AppShell({ nav, variant, brandTo, sidebarHeader, topbarRight, banner, notifications = [], children, simple = false }: AppShellProps) {
   const [open, setOpen] = useState(false);
   // The guided tour opens the phone menu so it can point at the items inside.
   const [tourNav, setTourNav] = useState(false);
@@ -278,7 +279,7 @@ export function AppShell({ nav, variant, brandTo, sidebarHeader, topbarRight, ba
   const current = nav.find((n) => isNavActive(n, pathname));
 
   return (
-    <div data-app-shell className="min-h-screen bg-[var(--page)] text-ink lg:flex">
+    <div data-app-shell data-simple-dashboard={simple || undefined} className="min-h-screen bg-[var(--page)] text-ink lg:flex">
       {/* Desktop sidebar */}
       {/* The column runs the full height of the page; its content sticks to the top of the screen. */}
       <aside className="z-30 hidden w-[244px] shrink-0 border-r border-hairline bg-[var(--surface)] lg:block">

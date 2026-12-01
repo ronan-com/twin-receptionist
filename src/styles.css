@@ -656,3 +656,62 @@ html[data-neutral-dashboard] {
   --ribbon-2: #00c08b; --ribbon-3: #db2777;
 }
 html[data-neutral-dashboard]:not(.dark) [data-app-shell] .nav-active { background: color-mix(in srgb,var(--indigo) 9%,var(--card)); }
+
+/* The individual business console follows the Twin handover's quiet, clear layout. */
+[data-simple-dashboard] {
+  --indigo: #0875c9;
+  --indigo-deep: #0065b3;
+  --primary-ink: #0866ad;
+  --primary: var(--indigo);
+  --accent: var(--indigo);
+  --ring: var(--indigo);
+  --page: #fff;
+  --hairline: #e8ebef;
+}
+[data-simple-dashboard] main { max-width: 1120px; padding-top: 36px; }
+[data-simple-dashboard] .panel { box-shadow: none; border-radius: 16px; }
+[data-simple-dashboard] nav[aria-label="Primary"] { gap: 7px; }
+[data-simple-dashboard] nav[aria-label="Primary"] > a { min-height: 44px; padding-inline: 12px; border-radius: 11px; }
+[data-simple-dashboard] nav[aria-label="Primary"] .hue-icon { color: var(--primary-ink); background: transparent; }
+[data-simple-dashboard] .nav-active { background: #edf6fd; }
+.agency-home { max-width: 900px; margin-inline: auto; display: grid; gap: 28px; }
+.agency-welcome { padding: 18px 0 4px; }
+.agency-eyebrow { color: var(--primary-ink); font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.agency-welcome h1 { color: var(--ink); font-size: clamp(30px, 4vw, 43px); line-height: 1.12; letter-spacing: -.045em; font-weight: 650; }
+.agency-welcome > p:not(.agency-eyebrow) { max-width: 530px; margin-top: 13px; font-size: 16px; line-height: 1.6; color: var(--ink-muted); }
+.agency-primary { border-radius: 999px; min-height: 46px; padding-inline: 24px; margin-top: 23px; }
+.agency-actions { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border-block: 1px solid var(--hairline); }
+.agency-actions > a { display: flex; align-items: center; gap: 12px; padding: 22px 15px; }
+.agency-actions > a:first-child { padding-left: 0; }
+.agency-actions svg { width: 20px; height: 20px; color: var(--primary-ink); flex-shrink: 0; }
+.agency-actions > a > svg:last-child { width: 15px; color: var(--ink-muted); }
+.agency-actions span { flex: 1; display: grid; gap: 4px; }
+.agency-actions strong { font-size: 14px; font-weight: 600; }
+.agency-actions small { font-size: 12px; line-height: 1.5; color: var(--ink-muted); }
+.agency-today { display: grid; grid-template-columns: 1fr 1fr; gap: 25px; }
+.agency-today > a { display:flex;align-items:center;gap:14px; }
+.agency-today svg { color: var(--primary-ink); width:22px; }
+.agency-today span { display:grid;gap:3px; }
+.agency-today strong { font-size:29px;line-height:1.15;font-weight:600;letter-spacing:-.03em; }
+.agency-today small { color:var(--ink-muted);font-size:13px; }
+.agency-customer { display:flex;align-items:center;gap:12px;padding:17px; }
+.agency-customer > span { display:grid;gap:4px; }
+.agency-customer strong { font-size:14px;font-weight:600; }
+.agency-customer small { color:var(--ink-muted);font-size:12px; }
+.dashboard-help { margin-bottom:22px;max-width:680px;font-size:13px; }
+.dashboard-help summary, .dashboard-more > summary { color:var(--primary-ink);font-size:13px;font-weight:500;cursor:pointer;width:max-content; }
+.dashboard-help p { line-height:1.7;color:var(--ink-muted);margin-top:9px; }
+.dashboard-more > summary { margin-bottom:14px; }
+.agency-view-tabs { display:flex;gap:8px;margin-bottom:26px; }
+.agency-view-tabs a { border-radius:999px;padding:9px 18px;font-size:14px;color:var(--ink-muted); }
+.agency-view-tabs a[aria-current="page"] { color:var(--primary-ink);background:color-mix(in srgb,var(--indigo) 9%,var(--card));font-weight:600; }
+.dark [data-simple-dashboard] { --page:#0a0f17;--hairline:#263140; }
+.dark [data-simple-dashboard] .nav-active { background:color-mix(in srgb,var(--indigo) 19%,var(--card)); }
+@media(max-width:720px) {
+  [data-simple-dashboard] main { padding-top:22px; }
+  .agency-home { gap:23px; }
+  .agency-actions { grid-template-columns:1fr; }
+  .agency-actions > a { padding:17px 0; }
+  .agency-actions > a + a { border-top:1px solid var(--hairline); }
+  .agency-welcome h1 { font-size:33px; }
+}

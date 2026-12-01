@@ -14,6 +14,7 @@ import { AssistantProvider } from "@/components/assistant/Assistant";
 import { useSupportUnread } from "@/components/app/SupportDialog";
 import { ConnectPhoneBanner } from "@/components/app/PhoneGate";
 import { SectionTabs } from "@/components/app/SectionTabs";
+import { DashboardHelp } from "@/components/app/DashboardHelp";
 import { useLiveAlerts, type AlertItem } from "@/components/app/alerts";
 
 // The console. Variant "platform" (the platform admin: everything) or "agency"
@@ -107,6 +108,7 @@ function AdminLayout() {
     >
     <AppShell
       nav={navItems}
+      simple={variant === "agency"}
       variant="admin"
       brandTo="/admin"
       banner={
@@ -139,6 +141,7 @@ function AdminLayout() {
       notifications={notifications}
     >
       <SectionTabs variant={variant} hasQueue={hasQueue} />
+      {variant === "agency" ? <DashboardHelp /> : null}
       <Outlet />
     </AppShell>
     </GetStartedProvider>

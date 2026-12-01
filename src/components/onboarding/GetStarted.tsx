@@ -55,23 +55,24 @@ const Ctx = createContext<GetStartedApi | null>(null);
 export const useGetStarted = () => useContext(Ctx);
 
 const NAV_COPY: Record<string, { title: string; body: string }> = {
-  "/admin": { title: "Home", body: "Your home base: today's calls, messages, emails and bookings, your receptionists, and anything that needs attention." },
-  "/admin/clients": { title: "Clients", body: "The businesses you look after. Add one, send them an onboarding link, and see their receptionist." },
-  "/admin/calls": { title: "Calls", body: "Every call your receptionists answer, with the transcript and outcome. Test calls show up here too." },
-  "/admin/receptionists": { title: "AI Receptionist", body: "The main product: one receptionist that answers calls (Voice agent), texts and web chat (Message agent) and email (Email agent). Make one here, open one to change it." },
+  "/admin": { title: "Home", body: "Add a customer, open a receptionist, and check today's calls and bookings." },
+  "/admin/clients": { title: "Customers", body: "The businesses you look after. Add their details, then set up their receptionist." },
+  "/admin/calls": { title: "Calls & bookings", body: "Read conversations and see the appointments your receptionists recorded. Test calls appear here too." },
+  "/admin/receptionists": { title: "Receptionists", body: "Create a receptionist for a customer. Open one to change how it answers or make a test call." },
+  "/admin/billing": { title: "Payments", body: "Manage the monthly payment links for your customers." },
   "/admin/voices": { title: "Voices", body: "Listen to the voices on offer and see which one each receptionist uses." },
   "/admin/phone-numbers": { title: "Phone Numbers", body: "The numbers your receptionists answer. Connect one so real callers get through." },
   "/admin/number-requests": { title: "Number Requests", body: "Ask for a new number for a client. When it is ready it appears under Phone Numbers." },
   "/admin/connections": { title: "Connections", body: "Link your phone account, calendars and email so receptionists can book and follow up." },
   "/admin/usage": { title: "Usage", body: "Minutes and activity for each client, so you always know what is being used." },
-  "/admin/tutorials": { title: "Tutorials", body: "Short how-tos for everything here, each with a button that takes you to the right page. You can take this tour again from there." },
+  "/admin/tutorials": { title: "Help", body: "Read the short guides, contact support or find your connected accounts and settings." },
   "/admin/settings": { title: "Settings", body: NEUTRAL_DASHBOARD ? "Manage your team and account." : "Your team, your logo and brand colour, and your account. Branding here sets how clients see their dashboard." },
 };
 
 export function buildTourSteps(navPaths: string[], withChecklist: boolean): TourStep[] {
   const steps: TourStep[] = [];
-  for (const to of Object.keys(NAV_COPY)) {
-    if (!navPaths.includes(to)) continue;
+  for (const to of navPaths) {
+    if (!NAV_COPY[to]) continue;
     steps.push({ id: to, target: `nav:${to}`, ...NAV_COPY[to] });
     if (to === "/admin" && withChecklist) steps.push({ id: "checklist", target: "checklist", title: "Your Get started list", body: "A few things to do, ticked off for you as you go. Each one links to where you do it." });
   }

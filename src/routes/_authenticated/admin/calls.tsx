@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Download, PhoneCall, PhoneMissed, Search } from "lucide-react";
+import { CalendarCheck, Download, PhoneCall, PhoneMissed, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -14,16 +14,55 @@ import { fmtDuration, fmtNumber, fmtPercent, fmtPhone, fmtSmartDate, truncate } 
 import { computeKpis, isInRange } from "@/lib/app/metrics";
 import { rangeKey } from "@/lib/app/queries";
 import { downloadCsv } from "@/lib/app/csv";
-import { getConsoleCalls, type ConsoleCall } from "@/lib/api/console";
+import { getAdminAppointmentsLeads, getConsoleCalls, type ConsoleAppointment, type ConsoleCall } from "@/lib/api/console";
 import { BizCell, CallSheet, useConsole } from "./-shared";
 import { PRODUCT } from "@/lib/app/product";
 
 export const Route = createFileRoute("/_authenticated/admin/calls")({
+  validateSearch: (search: Record<string, unknown>): { view?: "bookings" } => search.view === "bookings" ? { view: "bookings" } : {},
   head: () => ({ meta: [{ title: `Calls — ${PRODUCT} admin` }] }),
   component: AdminCallsPage,
 });
 
 function AdminCallsPage() {
+  const { view } = Route.useSearch();
+  return (
+    <div>
+      <nav className="agency-view-tabs" aria-label="Calls and bookings">
+        <Link to="/admin/calls" search={{}} aria-current={!view ? "page" : undefined}>Calls</Link>
+        <Link to="/admin/calls" search={{ view: "bookings" }} aria-current={view === "bookings" ? "page" : undefined}>Bookings</Link>
+      </nav>
+      {view === "bookings" ? <BookingsPage /> : <CallsPage />}
+    </div>
+  );
+}
+
+function BookingsPage() {
+  const { ws } = useConsole();
+  const range = ws.range;
+  const q = useQuery({ queryKey: ["console", "bookings-leads", rangeKey(range)], queryFn: () => getAdminAppointmentsLeads(range) });
+  const [search, setSearch] = useState("");
+  const rows = (q.data?.appointments ?? []).filter((booking) =>
+    [booking.customer_name, booking.business?.name, booking.service].some((value) => value?.toLowerCase().includes(search.trim().toLowerCase()))
+  );
+  const columns: Column<ConsoleAppointment>[] = [
+    { key: "name", header: "Customer", cell: (booking) => booking.customer_name || "Customer" },
+    { key: "business", header: "Business", cell: (booking) => booking.business?.name || "Business" },
+    { key: "service", header: "Appointment", hideBelow: "md", cell: (booking) => booking.service || "Appointment" },
+    { key: "time", header: "When", cell: (booking) => booking.starts_at ? fmtSmartDate(booking.starts_at) : "Time to be confirmed" },
+    { key: "status", header: "Status", cell: (booking) => <StatusBadge tone={booking.status === "confirmed" ? "success" : "muted"}>{booking.status === "confirmed" ? "Confirmed" : booking.status === "cancelled" ? "Cancelled" : "Pending"}</StatusBadge> },
+  ];
+  return <div className="space-y-5" data-page="admin-bookings">
+    <PageHeader title="Bookings" description={`Appointments recorded from ${range.label.toLowerCase()}. Open a customer's page to manage their booking setup.`} />
+    {q.error ? <ErrorState message={(q.error as Error).message} onRetry={() => void q.refetch()} /> : null}
+    <Panel padded={false}>
+      <TableToolbar><Input aria-label="Search bookings" placeholder="Search customer or business" value={search} onChange={(event) => setSearch(event.target.value)} className="max-w-sm" /></TableToolbar>
+      <DataTable columns={columns} rows={rows} rowKey={(booking) => booking.id} loading={q.isPending} pageSize={30} empty={{ title: "No bookings yet", description: "Appointments recorded by your receptionists will appear here.", icon: CalendarCheck }} />
+    </Panel>
+  </div>;
+}
+
+function CallsPage() {
   const { ws, platform } = useConsole();
   const range = ws.range;
   const q = useQuery({ queryKey: ["console", "calls", rangeKey(range)], queryFn: () => getConsoleCalls(range), refetchInterval: 30_000 });

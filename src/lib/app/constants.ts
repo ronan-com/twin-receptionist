@@ -4,6 +4,7 @@ import {
   Bot,
   Building2,
   CalendarDays,
+  CreditCard,
   Home,
   Inbox,
   LayoutDashboard,
@@ -105,6 +106,19 @@ export const ADMIN_NAV: NavItem[] = [
   },
 ];
 
+/** Everyday navigation for the owner of an individual receptionist business. */
+export const AGENCY_NAV: NavItem[] = [
+  { to: "/admin", label: "Home", icon: Home, exact: true },
+  { to: "/admin/clients", label: "Customers", icon: Building2 },
+  { to: "/admin/receptionists", label: "Receptionists", icon: Bot, match: ["/admin/voices"] },
+  { to: "/admin/calls", label: "Calls & bookings", icon: PhoneCall },
+  { to: "/admin/billing", label: "Payments", icon: CreditCard },
+  {
+    to: "/admin/tutorials", label: "Help", icon: LifeBuoy,
+    match: ["/admin/support-requests", "/admin/settings", "/admin/connections", "/admin/integrations", "/admin/phone-numbers", "/admin/number-requests", "/admin/branding", "/admin/usage", "/admin/system", "/admin/audit"],
+  },
+];
+
 export interface AdminTab {
   to: string;
   label: string;
@@ -146,6 +160,22 @@ export const ADMIN_SECTIONS: AdminTab[][] = [
   ],
 ];
 
+export const AGENCY_SECTIONS: AdminTab[][] = [
+  ADMIN_SECTIONS[1].filter((tab) => !tab.platformOnly),
+  [
+    { to: "/admin/tutorials", label: "Guides" },
+    { to: "/admin/support-requests", label: "Ask for help" },
+    { to: "/admin/connections", label: "Connected accounts" },
+    { to: "/admin/phone-numbers", label: "Phone numbers" },
+    { to: "/admin/number-requests", label: "Number requests", queueOnly: true },
+    { to: "/admin/settings", label: "Settings" },
+    { to: "/admin/branding", label: "Your brand" },
+    { to: "/admin/usage", label: "Usage" },
+    { to: "/admin/system", label: "Service status" },
+    { to: "/admin/audit", label: "Activity" },
+  ],
+];
+
 /** Console paths agency staff may not open. */
 export const PLATFORM_ONLY_PATHS = ["/admin/agencies", "/admin/test-lab"];
 
@@ -154,8 +184,9 @@ export function isPlatformOnlyPath(pathname: string): boolean {
 }
 
 export const adminNavFor = (variant: "platform" | "agency"): NavItem[] =>
-  // The platform team's console has no guides or support inbox, so its Help opens on Settings.
-  ADMIN_NAV.filter((n) => !NEUTRAL_DASHBOARD || n.to !== "/admin/branding").map((n) => (n.label === "Settings" && variant === "platform" ? { ...n, to: "/admin/settings" } : n));
+  variant === "agency" ? AGENCY_NAV :
+    ADMIN_NAV.filter((n) => !NEUTRAL_DASHBOARD || n.to !== "/admin/branding")
+      .map((n) => n.label === "Settings" ? { ...n, to: "/admin/settings" } : n);
 
 /* ------------------------------------------------------------------ */
 /* Labels                                                              */

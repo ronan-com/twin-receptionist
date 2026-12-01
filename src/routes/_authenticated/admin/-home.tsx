@@ -15,6 +15,7 @@ import { fmtNumber, fmtRelative } from "@/lib/app/format";
 import { nicheIcon } from "@/lib/app/niche-icons";
 import { useProviderWarnings, warningInfo } from "@/components/app/ProviderWarnings";
 import { useConsole } from "./-shared";
+import { AgencyHome } from "./-agency-home";
 
 // Home: a quick look at everything. Today's numbers, what needs a look, receptionists, clients and what just happened.
 
@@ -24,6 +25,11 @@ const hello = () => {
 };
 
 export function Home() {
+  const { platform } = useConsole();
+  return platform ? <PlatformHome /> : <AgencyHome />;
+}
+
+function PlatformHome() {
   const { ws, platform, readOnly, orgName } = useConsole();
   // Today's numbers are always today, whatever date range is picked at the top.
   const range = useMemo(() => resolveRange("today", ws.range.timezone), [ws.range.timezone]);

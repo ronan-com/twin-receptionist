@@ -466,7 +466,7 @@ async function bookingsLeads(ctx: Ctx, url: URL) {
     order by r.id desc limit 5000`;
   const { appointments, leads } = requestRows(rows, clients);
   return {
-    appointments: appointments.map(({ id, business_id, created_at, status }) => ({ id, business_id, created_at, status })),
+    appointments,
     leads: leads.map(({ id, business_id, created_at, stage }) => ({ id, business_id, created_at, stage })),
   };
 }

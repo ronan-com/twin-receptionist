@@ -20,3 +20,11 @@ test("billing stays scoped to the company and owner",async()=>{
  await expect(call({...owner,role:"admin"})).rejects.toThrow("Only the agency owner");
  await expect(call({...owner,org:{id:orgB,name:"Other agency"}})).rejects.toThrow();
 });
+
+test("a client portal link survives older dashboard saves and can be removed",async()=>{
+ const portalUrl="https://billing.stripe.com/p/login/test_agency";
+ await writeCustomerBilling(orgA,co,{...plan,portalUrl});
+ expect((await writeCustomerBilling(orgA,co,plan)).portalUrl).toBe(portalUrl);
+ expect(await readCustomerBilling(orgB,co)).toBeNull();
+ expect((await writeCustomerBilling(orgA,co,{...plan,portalUrl:""})).portalUrl).toBeUndefined();
+});

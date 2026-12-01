@@ -26,7 +26,7 @@ function LoginPage() {
   const queryClient = useQueryClient();
   const search = Route.useSearch();
   const redirectTo = safeRedirect(search.redirect);
-  const [mode, setMode] = useState<Mode>(search.mode === "forgot" ? "forgot" : "signin");
+  const mode: Mode = search.mode === "forgot" ? "forgot" : "signin";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,10 +50,17 @@ function LoginPage() {
     };
   }, [navigate, queryClient, redirectTo]);
 
-  const switchMode = (m: Mode) => {
-    setMode(m);
+  // Keep the recovery screen in browser history, including Safari Back/Forward.
+  useEffect(() => {
     setError(null);
     setInfo(null);
+  }, [mode]);
+
+  const switchMode = (m: Mode) => {
+    void navigate({
+      to: "/login",
+      search: { redirect: redirectTo ?? undefined, mode: m === "forgot" ? "forgot" : undefined },
+    });
   };
 
   const submit = async (e: React.FormEvent) => {

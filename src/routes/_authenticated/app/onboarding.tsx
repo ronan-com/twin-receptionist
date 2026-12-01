@@ -42,7 +42,7 @@ export const Route = createFileRoute("/_authenticated/app/onboarding")({
     const step = Number(search.step);
     return { step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : undefined };
   },
-  head: () => ({ meta: [{ title: `Set up your receptionist â€” ${PRODUCT}` }] }),
+  head: () => ({ meta: [{ title: `Set up your receptionist — ${PRODUCT}` }] }),
   component: OnboardingPage,
 });
 

@@ -242,10 +242,11 @@ export async function account(ctx: Ctx): Promise<Account> {
     telnyx = await accountMode(ctx.org.id, await providerOfOrg(ctx.org.id));
   }
   const consoleKind = consoleOf(ctx);
-  const [pw] = await sql`select password_unset from users where id = ${ctx.user.id}`;
+  const [pw] = await sql`select password_unset, exists(select 1 from launch_owner_links l where l.user_id=u.id and l.org_id=${ctx.org?.id || null}) as portal_linked from users u where id = ${ctx.user.id}`;
   return {
     user: ctx.user,
     // An owner the install made, who hasn't chosen a password yet (Settings asks for no current password).
+    ...(pw?.portal_linked ? { launchPortalLinked: true } : {}),
     ...(pw?.password_unset ? { needsPassword: true, ...(await passwordRoute(ctx)) } : {}),
     org: ctx.org,
     role: ctx.role,

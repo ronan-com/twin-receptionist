@@ -53,13 +53,9 @@ function AdminSettingsPage() {
   return (
     <div className="space-y-5" data-page="admin-settings">
       <PageHeader eyebrow={platform ? "Platform console" : "Agency console"} title="Settings" description={orgName || "Your team"} />
-      {ws.session?.needsPassword && tab !== "account" ? (
-        <Notice tone="warning" title="Choose a password" action={<Button size="sm" variant="outline" className="h-7 bg-white text-[12px]" onClick={() => setTab("account")} data-action="choose-password">{ws.session.passwordNow === false && !ws.session.passwordByEmail ? "How" : "Set password"}</Button>}>
-          {ws.session.passwordNow === false
-            ? ws.session.passwordByEmail
-              ? "You don't have a password yet. Send yourself a reset email to choose one."
-              : "You don't have a password yet. Open your setup link and press \"Reset your owner password\"."
-            : "You signed in with a one-time link. Set a password to sign in next time."}
+      {ws.session?.needsPassword && !ws.session.launchPortalLinked && tab !== "account" ? (
+        <Notice tone="warning" title="Set up your return sign-in" action={<Button size="sm" variant="outline" onClick={() => setTab("account")}>Open account</Button>}>
+          Connect your launch portal in Account. You can also choose an agency password.
         </Notice>
       ) : null}
       <Tabs value={tab} onValueChange={setTab}>
@@ -335,6 +331,13 @@ function AccountSection() {
   });
   return (
     <Panel title="Your account" description={ws.session?.user.email}>
+      {ws.session?.singleAgency && ws.session.role === "owner" && !ws.session.viewing && (
+        ws.session.launchPortalLinked ? <p className="mb-4 text-sm">Your launch portal is connected. Use it to open this dashboard.</p> :
+        <form className="mb-4" method="post" action="/api/launch-access/connect">
+          <p className="mb-2 text-sm">Link your invitation account once to use your launch portal sign-in on future visits.</p>
+          <Button type="submit" variant="outline">Connect launch portal</Button>
+        </form>
+      )}
       <form
         className="grid max-w-lg gap-3"
         onSubmit={(e) => {
@@ -345,7 +348,7 @@ function AccountSection() {
         <Field label="Your name" htmlFor="acc-name">
           <Input id="acc-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className="h-9" disabled={readOnly} />
         </Field>
-        {passwordElsewhere ? (
+        {passwordElsewhere && !ws.session?.launchPortalLinked ? (
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900" data-account="password-elsewhere">
             <b>You don't have a password yet.</b>{" "}
             {ws.session?.passwordByEmail ? (
@@ -366,7 +369,7 @@ function AccountSection() {
               <Input id="acc-cur" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className="h-9" disabled={readOnly} />
             </Field>
           )}
-          {passwordElsewhere ? null : <Field label={noPassword ? "Choose a password" : "New password"} htmlFor="acc-new" hint={noPassword ? "You signed in with a one-time link. Choose a password (at least 10 characters) so you can sign in next time." : "At least 10 characters. Leave blank to keep it."}>
+          {passwordElsewhere ? null : <Field label={noPassword ? "Choose a password" : "New password"} htmlFor="acc-new" hint={noPassword ? "Optional when you use your launch portal. Use at least 10 characters." : "At least 10 characters. Leave blank to keep it."}>
             <Input id="acc-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className="h-9" disabled={readOnly} />
           </Field>}
         </div>

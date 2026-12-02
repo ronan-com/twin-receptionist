@@ -7,7 +7,7 @@ import { api } from "./base";
 export type SignedIn = { signedIn: true } & Account;
 // singleAgency (SINGLE_AGENCY=1): one agency per server, so only its first account signs itself up.
 // look: the install's colours and light/dark default (BRAND_COLOURS, THEME), for pages shown before sign-in.
-export type SignedOut = { signedIn: false; signupOpen: boolean; firstRun: boolean; singleAgency?: boolean; look?: { colours: string[]; theme: "light" | "dark" | "" } };
+export type SignedOut = { signedIn: false; signupOpen: boolean; firstRun: boolean; singleAgency?: boolean; launchPortalAvailable?: boolean; look?: { colours: string[]; theme: "light" | "dark" | "" } };
 export type Session = SignedIn | SignedOut;
 
 export type AgencySignup = { name: string; email: string; password: string; agencyName: string };

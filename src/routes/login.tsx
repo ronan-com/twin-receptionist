@@ -160,6 +160,9 @@ function LoginPage() {
           </Button>
         </form>
       )}
+      {!info && mode === "signin" && sessionQ.data && !sessionQ.data.signedIn && sessionQ.data.launchPortalAvailable && (
+          <Button asChild variant="outline" className="mt-3 w-full"><a href="/api/launch-access/start">Sign in with launch portal</a></Button>
+      )}
     </AuthLayout>
   );
 }

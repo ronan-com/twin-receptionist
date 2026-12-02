@@ -1,3 +1,4 @@
+import { launchAccess } from "./launchAccess";
 import { backupsRoute, startBackups } from "./backup";
 import { countryForTimezone, defaultHours, typeOfNumber, type Business, type IndustryKey, type NumberState, type Settings, type Voice } from "../src/lib/shared";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -647,6 +648,10 @@ async function route(req: Request, server?: { requestIP(r: Request): { address: 
   const path = url.pathname;
   const method = req.method;
 
+  if (path.startsWith("/api/launch-access/") || url.searchParams.get("launch_portal") === "1") {
+    const response = await launchAccess(req, url);
+    if (response) return response;
+  }
   const hookMatch = path.match(/^\/hooks\/([a-f0-9-]{36})\/(availability|book|callback|find|reschedule|cancel)$/);
   if (hookMatch && method === "POST") return hook(req, hookMatch[1], hookMatch[2]);
   // Vapi: its tool calls (the same hook behind an envelope) and its end-of-call reports.
@@ -698,7 +703,8 @@ async function route(req: Request, server?: { requestIP(r: Request): { address: 
     if (ctx) return json({ signedIn: true, ...(await account(ctx)) });
     const { open, firstRun } = await signupOpen();
     // `look` is the install's colours and light/dark default, for the sign-in page before anyone is signed in.
-    return json({ signedIn: false, signupOpen: open, firstRun, singleAgency: singleAgency(), look: installLook() });
+    const launchPortalAvailable = singleAgency() && (await sql`select 1 from launch_owner_links limit 1`).length > 0;
+    return json({ signedIn: false, signupOpen: open, firstRun, singleAgency: singleAgency(), launchPortalAvailable, look: installLook() });
   }
   // Self-serve sign-up for agencies and businesses (the Answered build).
   if (path.startsWith("/api/signup/")) return (await signupRoutes(req, path, { createClient }, server)) ?? json({ error: "Not found" }, 404);

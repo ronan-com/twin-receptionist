@@ -941,6 +941,7 @@ export type UpdatesStatus = {
 export type Account = {
   user: { id: string; email: string; name: string; platformAdmin: boolean };
   /** The install made this owner and no password is set yet: Settings asks only for a new one. */
+  launchPortalLinked?: boolean;
   needsPassword?: boolean;
   /** With needsPassword: true when this session (the one-time link's, in its first 24 hours) may set the password right now. */
   passwordNow?: boolean;
@@ -1106,7 +1107,7 @@ export type TestLogin = { email: string; password: string; role: string };
 
 export type Session =
   | ({ signedIn: true } & Account)
-  | { signedIn: false; signupOpen: boolean; firstRun: boolean; singleAgency?: boolean };
+  | { signedIn: false; signupOpen: boolean; firstRun: boolean; singleAgency?: boolean; launchPortalAvailable?: boolean };
 
 export type TeamState = {
   members: { id: string; email: string; name: string; role: OrgRole; joinedAt: string }[];

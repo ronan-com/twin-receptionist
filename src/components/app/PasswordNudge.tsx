@@ -11,7 +11,7 @@ const SEEN = "nudge.password";
 export function PasswordNudge() {
   const navigate = useNavigate();
   const s = useQuery(sessionQuery()).data;
-  const needs = Boolean(s?.signedIn && s.needsPassword && s.console);
+  const needs = Boolean(s?.signedIn && s.needsPassword && !s.launchPortalLinked && s.console);
   useEffect(() => {
     if (!needs) return;
     try {
@@ -20,10 +20,10 @@ export function PasswordNudge() {
     } catch {
       /* private window: it may show again, which is fine */
     }
-    toast("Choose a password", {
-      description: "You signed in with a one-time link. Set a password so you can sign in next time.",
+    toast("Set up your next sign-in", {
+      description: "In Settings → Account, connect your launch portal or set an agency password.",
       duration: 15_000,
-      action: { label: "Set password", onClick: () => void navigate({ to: "/admin/settings", search: { tab: "account" } }) },
+      action: { label: "Open account", onClick: () => void navigate({ to: "/admin/settings", search: { tab: "account" } }) },
     });
   }, [needs, navigate]);
   return null;

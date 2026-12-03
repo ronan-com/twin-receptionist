@@ -296,6 +296,22 @@ describe("the admin pages", () => {
     expect(log.every((l) => l.admin_email === "boss@example.com")).toBe(true);
   });
 
+  test("older agency requires a separate agency-wide support request and rechecks opt-out", async () => {
+    appAccess = true;
+    const path = `/admin/b/${buyerId}/view-as`;
+    const selected = await adminPost(path, { client: "11111111-2222-4333-8444-555555555555" });
+    expect(selected.status).toBe(200);
+    const body = await selected.text();
+    expect(body).toContain("Request agency-wide support link");
+    expect(body).not.toContain("/api/support/in/");
+    expect(body).not.toContain('name="client"');
+    appAccess = false;
+    expect((await adminPost(path)).headers.get("location")).toContain("m=view-off");
+    appAccess = true;
+    expect(await (await adminPost(path)).text()).toContain("/api/support/in/");
+    expect(sync.supportLog(buyerId, 3).map(l => l.note)).toEqual(["link issued", "refused: off", "refused: scope-unsupported"]);
+  });
+
   test("deleting a buyer deletes what we held from their app", async () => {
     const r = await adminPost(`/admin/b/${buyerId}/delete`);
     expect(r.headers.get("location")).toContain("m=deleted");

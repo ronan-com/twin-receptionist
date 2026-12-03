@@ -1101,7 +1101,7 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       return c.html(page("View as a client", `<section class="card">
 <h1>View as a client of ${esc(b.name)}</h1>
-<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens only that business's dashboard on compatible agency versions, through a link that works once for 60 seconds. Older versions cannot enforce this scope and will not open a link.</p>
+<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens only that business's dashboard on compatible agency versions, through a link that works once for 60 seconds. On older versions, you can choose agency-wide support and select the business inside the agency dashboard.</p>
 ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th>Business</th><th></th></tr></thead><tbody>${r.clients.map((cl) => `<tr><td data-l="Business">${esc(cl.name || "(no name yet)")}</td><td data-l=""><form method="post" action="/admin/b/${b.id}/view-as">${hiddenT(sess.sid)}<input type="hidden" name="client" value="${esc(cl.id)}"><button class="btn p" type="submit">View as</button></form></td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">They have no businesses yet.</p>`}
 <p><a href="/admin/b/${b.id}?tab=support">← Back to ${esc(b.name)}</a></p>
 </section>`, sess));
@@ -1119,6 +1119,14 @@ ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th
       const r = await viewAsLink(b.id, url, fetch, String(f.client || ""));
       result.ok = r.ok;
       logSupport(b.id, sess.email, "view-as", r.ok ? "link issued" : `refused: ${r.reason}`);
+      if (!r.ok && r.reason === "scope-unsupported" && f.client) {
+        return c.html(page("Agency support", `<section class="card narrow">
+<h1>This version offers agency-wide support</h1>
+<p>The app cannot issue a sign-in limited to the selected business. To view the business, open the agency support dashboard and choose it there. The agency controls support access and editing.</p>
+<form method="post" action="/admin/b/${b.id}/view-as">${hiddenT(sess.sid)}
+<button class="btn p" type="submit">Request agency-wide support link</button></form>
+<p><a href="/admin/b/${b.id}?tab=support">Back to support tools</a></p></section>`, sess));
+      }
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       // A page with a link, not a redirect: the site's form-action rule keeps forms from sending the browser elsewhere.
       return c.html(page("View as", `<section class="card narrow">

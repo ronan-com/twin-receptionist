@@ -384,15 +384,17 @@ function listPage(sid: string, email: string, q: string, filter: string, flash =
   const tr = shown.map((r) => {
     const st = snaps.get(r.b.id) ?? null;
     const auto = autoState(st);
-    const sub = [r.s.brand?.productName, r.b.email].filter(Boolean).join(" · ");
+    const sub = [plans.get(r.b.id)?.plan.brand || r.s.brand?.productName, r.b.email].filter(Boolean).join(" · ");
     const next = planning ? launchNext(r.b, r.s, r.s.phase === "done" || !!r.s.installedAt || !!st, plans.get(r.b.id)!) : null;
     const invited = r.b.invited_at ? `Invited ${when(r.b.invited_at)}` : r.status === "live" || r.status === "revoked" ? "" : "Not invited yet";
+    const version = st?.snap.appVersion || updateInfo(r.b, r.s)?.installed || "";
+    const more = [version && `Version ${version}`, auto.text].filter(Boolean).join(" · "); // on hover
     return `<tr>
 <td data-l="Agency"><span class="agname"><a href="/admin/b/${r.b.id}"><b>${esc(r.b.name)}</b></a>${help.has(r.b.id) ? ` <a class="pill failed" href="/admin/tickets/${help.get(r.b.id)}" title="They asked for a person during setup">Needs help</a>` : ""}${problemBadge(st)}${auto.tone === "bad" ? ` <span class="pill failed" title="${esc(auto.text)}">Update failed</span>` : ""}</span><span class="agsub" title="${esc(sub)}">${esc(sub)}</span></td>
-<td data-l="Status">${pill(r.status)}</td>
+<td data-l="Status"><span title="${esc(invited)}">${pill(r.status)}</span></td>
 <td data-l="${planning ? "Next step" : "Invitation"}">${next ? `<a href="${next[1]}">${next[0]}</a>` : esc(invited)}</td>
 <td data-l="Live at">${r.live ? `<a class="aglive" href="${esc(r.live)}" title="${esc(r.live)}" target="_blank" rel="noopener noreferrer">${esc(r.live.replace(/^https?:\/\//, ""))}</a>` : ""}</td>
-<td data-l="Sync">${syncCell(st)}</td>
+<td data-l="Sync"><span title="${esc(more)}">${syncCell(st)}</span></td>
 <td data-l="Calls 7d">${st ? st.snap.counts.calls7d : ""}</td></tr>`; }).join("");
   return page("Agencies", `${flash}${planning ? metricsCards(all) : ""}
 ${planning && !personalHash(email) && canSetPassword(sid, email) ? notice("info", '<a href="/admin/settings">Set your personal password</a> in Settings.') : ""}

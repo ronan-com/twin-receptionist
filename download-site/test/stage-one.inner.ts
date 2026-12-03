@@ -370,8 +370,10 @@ if (mode === "on") {
     const list = await (await route("/admin", a.cookie)).text();
     const queue = list.match(/<section class="card" id="twin-review">([\s\S]*?)<\/section>/)![1];
     for (const value of ["<h2>Needs review</h2>", "Held fixture", held, "revoked"]) expect(queue).toContain(value);
+    expect(list).toContain("Twin brand");
+    const linkedPage = await (await route(base, a.cookie)).text();
     for (const value of ["Twin brand", "accepted", "Linked to this agency"])
-      expect(list).toContain(value);
+      expect(linkedPage).toContain(value);
     expect((await route(base + "/launch-plan", a.cookie, { t: a.t, launchBrand: "Edited brand", launchDomain: "",
       launchWebsite: "https://edited.example.test", launchWebsiteState: "published" })).status).toBe(303);
     const changed = { buyers: [{ id: twin.toUpperCase(), brand: "Updated source", domain: "new.example.test", status: "complete" }] };

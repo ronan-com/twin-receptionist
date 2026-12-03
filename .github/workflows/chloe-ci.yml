@@ -44,4 +44,6 @@ jobs:
         run: bun test server/
       - name: Setup-site tests
         working-directory: download-site
+        env:
+          UNIFIED_LAUNCH_PLANNING: '1'
         run: bun test

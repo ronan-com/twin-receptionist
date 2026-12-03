@@ -323,7 +323,7 @@ async function agencyOrg(): Promise<{ id: string; name: string } | null> {
 }
 
 /** A link for the setup provider's support person to open: valid 60 seconds, once. Refused unless the owner turned Support access on. */
-export async function issueLoginLink(base: string): Promise<{ url: string; expiresInSeconds: number }> {
+export async function issueLoginLink(base: string, clientId: string | null = null): Promise<{ url: string; expiresInSeconds: number; scopeClientId?: string }> {
   if (!singleAgency()) throw new SupportRefused("Support sign-in is only for a single-agency copy.", "not_supported", 404);
   const org = await agencyOrg();
   if (!org) throw new SupportRefused("There's no agency to sign in to yet.", "not_supported", 404);
@@ -331,11 +331,16 @@ export async function issueLoginLink(base: string): Promise<{ url: string; expir
     await audit(null, "support.link_refused", { summary: `${supportSeller()} asked to sign in, but Support access is off` }, { orgId: org.id });
     throw new SupportRefused("The owner hasn't turned on Support access.", "access_off");
   }
+  if (clientId !== null) {
+    if (!/^[a-f0-9-]{36}$/.test(clientId)) throw new SupportRefused("Choose a valid business.", "not_supported", 400);
+    const [client] = await sql`select id from clients where id = ${clientId} and org_id = ${org.id}`;
+    if (!client) throw new SupportRefused("That business isn't in this agency.", "not_supported", 404);
+  }
   const token = randomBytes(32).toString("base64url");
   await sql`delete from support_login_links where expires_at < now() - interval '1 day'`;
-  await sql`insert into support_login_links (token_hash, expires_at) values (${hashToken(token)}, ${new Date(Date.now() + LINK_SECONDS * 1000)})`;
+  await sql`insert into support_login_links (token_hash, expires_at, scoped_client_id) values (${hashToken(token)}, ${new Date(Date.now() + LINK_SECONDS * 1000)}, ${clientId})`;
   await audit(null, "support.link_issued", { summary: `${supportSeller()} asked for a sign-in link (valid ${LINK_SECONDS} seconds)` }, { orgId: org.id });
-  return { url: `${base}/api/support/in/${token}`, expiresInSeconds: LINK_SECONDS };
+  return { url: `${base}/api/support/in/${token}`, expiresInSeconds: LINK_SECONDS, ...(clientId ? { scopeClientId: clientId } : {}) };
 }
 
 async function supportUser(): Promise<string> {
@@ -354,27 +359,34 @@ async function supportUser(): Promise<string> {
 }
 
 /** Spends a link (once, within 60 seconds, only while access is on) and opens a support session. Returns the session token or null. */
-export async function redeemLoginLink(token: string, clientId: string | null = null): Promise<string | null> {
+async function redeemSupportGrant(token: string, requestedClient: string | null): Promise<{ sessionToken: string; clientId: string | null } | null> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const [used] = await sql`
     update support_login_links set used_at = now()
-    where token_hash = ${hashToken(token)} and used_at is null and expires_at > now() returning token_hash`;
+    where token_hash = ${hashToken(token)} and used_at is null and expires_at > now() returning scoped_client_id`;
   if (!used) return null;
   const org = await agencyOrg();
   const access = await readAccess();
   if (!org || !accessOpen(access)) return null;
+  // Legacy links can only narrow an agency grant; the stored scope always wins.
+  if (used.scoped_client_id && requestedClient !== null && requestedClient !== used.scoped_client_id) return null;
+  const clientId = used.scoped_client_id ?? requestedClient;
+  if (clientId !== null) {
+    if (typeof clientId !== "string" || !/^[a-f0-9-]{36}$/.test(clientId)) return null;
+    const [client] = await sql`select id from clients where id = ${clientId} and org_id = ${org.id}`;
+    if (!client) return null;
+  }
   const userId = await supportUser();
   const sessionToken = randomBytes(32).toString("base64url");
   const ends = Math.min(Date.now() + SESSION_HOURS * 3600_000, access?.until ? Date.parse(access.until) : Infinity);
   await sql`delete from sessions where user_id = ${userId} and expires_at < now()`;
-  await sql`insert into sessions (token_hash, user_id, org_id, expires_at, support) values (${hashToken(sessionToken)}, ${userId}, ${org.id}, ${new Date(ends)}, true)`;
+  await sql`insert into sessions (token_hash, user_id, org_id, expires_at, support, support_scoped_client_id) values (${hashToken(sessionToken)}, ${userId}, ${org.id}, ${new Date(ends)}, true, ${clientId})`;
   await audit({ user: { id: userId }, org: { id: org.id } }, "support.signin", { summary: `${supportSeller()} signed in to help (read-only support access)` });
-  // Straight into one of this agency's businesses (the setup site's "View as" client picker): the same view the console's own "View as" gives.
-  if (clientId && /^[a-f0-9-]{36}$/.test(clientId)) {
-    const [c] = await sql`select id from clients where id = ${clientId} and org_id = ${org.id}`;
-    if (c) await sql`update sessions set view_client_id = ${c.id} where token_hash = ${hashToken(sessionToken)}`;
-  }
-  return sessionToken;
+  return { sessionToken, clientId };
+}
+
+export async function redeemLoginLink(token: string, clientId: string | null = null): Promise<string | null> {
+  return (await redeemSupportGrant(token, clientId))?.sessionToken ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -446,12 +458,12 @@ export async function supportPublicRoutes(req: Request, path: string, method: st
   if (redeem && method === "GET") {
     if (tooManyFailures()) return new Response("Too many tries. Wait a few minutes.", { status: 429, headers: noStore });
     const want = new URL(req.url).searchParams.get("c");
-    const session = await redeemLoginLink(redeem[1], want);
+    const session = await redeemSupportGrant(redeem[1], want);
     if (!session) {
       failures.push(Date.now());
       return new Response("This sign-in link has expired or was already used. Ask for a new one.", { status: 410, headers: { ...noStore, "content-type": "text/plain; charset=utf-8" } });
     }
-    return new Response(null, { status: 302, headers: { ...noStore, location: want && /^[a-f0-9-]{36}$/.test(want) ? "/app" : "/admin", "set-cookie": sessionCookie(req, session) } });
+    return new Response(null, { status: 302, headers: { ...noStore, location: session.clientId ? "/app" : "/admin", "set-cookie": sessionCookie(req, session.sessionToken) } });
   }
   if (path !== "/api/support/ping" && path !== "/api/support/login-link" && path !== "/api/support/owner-reset-link" && path !== "/api/support/logs" && path !== "/api/support/clients") return null;
   if (method !== "POST") return reply({ error: "Not found" }, 404);
@@ -469,7 +481,15 @@ export async function supportPublicRoutes(req: Request, path: string, method: st
   }
   try {
     const base = publicBase() || new URL(req.url).origin;
-    return reply({ ok: true, ...(await issueLoginLink(base)) });
+    if (Number(req.headers.get("content-length") || 0) > 512) return reply({ ok: false, error: "invalid_request" }, 413);
+    const raw = await req.text();
+    if (raw.length > 512) return reply({ ok: false, error: "invalid_request" }, 413);
+    let data: any;
+    try { data = raw ? JSON.parse(raw) : {}; } catch { return reply({ ok: false, error: "invalid_request" }, 400); }
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        ("scopeClientId" in data && typeof data.scopeClientId !== "string"))
+      return reply({ ok: false, error: "invalid_request" }, 400);
+    return reply({ ok: true, ...(await issueLoginLink(base, data.scopeClientId ?? null)) });
   } catch (err) {
     if (err instanceof SupportRefused) return reply({ ok: false, error: err.code, message: err.message }, err.status);
     throw err;

@@ -229,9 +229,9 @@ export function appBase(url: string): string | null {
   return u.origin;
 }
 
-async function callApp(base: string, path: string, token: string, doFetch: typeof fetch): Promise<{ status: number; json: any } | null> {
+async function callApp(base: string, path: string, token: string, doFetch: typeof fetch, payload: object = {}): Promise<{ status: number; json: any } | null> {
   try {
-    const res = await doFetch(`${base}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}", redirect: "error", signal: AbortSignal.timeout(15_000) });
+    const res = await doFetch(`${base}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(payload), redirect: "error", signal: AbortSignal.timeout(15_000) });
     const text = (await res.text()).slice(0, 32 * 1024);
     let json: any = null;
     try { json = JSON.parse(text); } catch {}
@@ -262,7 +262,8 @@ export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeo
   const base = appBase(appUrl);
   const tok = callToken(buyerId);
   if (!base || !tok) return { ok: false, reason: "no-app", message: "We don't have this app's address, or it was installed before syncing existed." };
-  const r = await callApp(base, "/api/support/login-link", tok, doFetch);
+  if (clientId && !/^[a-f0-9-]{36}$/.test(clientId)) return { ok: false, reason: "refused", message: "Choose a valid business." };
+  const r = await callApp(base, "/api/support/login-link", tok, doFetch, clientId ? { scopeClientId: clientId } : {});
   if (!r) return { ok: false, reason: "unreachable", message: "The app didn't answer. It may be down, restarting or asleep." };
   if (r.status === 403 && r.json?.error === "access_off") return { ok: false, reason: "off", message: "The buyer has switched Support access off." };
   if (r.status === 401) return { ok: false, reason: "refused", message: "The app didn't accept our token. It was installed before syncing existed, or its settings changed." };
@@ -272,8 +273,10 @@ export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeo
     if (r.status === 200 && link) return { ok: false, reason: "error", message: "The app gave a link to a different address, so we didn't open it." };
     return { ok: false, reason: "error", message: `The app answered ${r.status}.` };
   }
-  // Straight into one business of that agency: the app opens that business's view when the link carries its id.
-  return { ok: true, url: /^[a-f0-9-]{36}$/.test(clientId) ? `${link}?c=${clientId}` : link };
+  // The agency must confirm that the grant itself is bound to this client.
+  // An older deployment can still issue an agency-level link, but not a client-only one.
+  if (clientId && r.json?.scopeClientId !== clientId) return { ok: false, reason: "refused", message: "This agency does not yet support client-only access links." };
+  return { ok: true, url: link };
 }
 
 /** "Choose a business": the agency's businesses (id and name only), only while Support access is on. Shown, never stored. */

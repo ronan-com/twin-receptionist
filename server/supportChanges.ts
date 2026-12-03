@@ -78,7 +78,9 @@ export type Gate = { action: "pass" } | { action: "deny"; error: string } | { ac
 export function supportGate(ctx: Pick<Ctx, "viewing">, method: string, path: string, seller: string): Gate {
   if (!ctx.viewing?.support) return { action: "pass" };
   const m = method.toUpperCase();
-  if (m === "GET" || m === "HEAD" || path === "/api/admin/view-as" || path === "/api/logout") return { action: "pass" };
+  if (m === "GET" || m === "HEAD" || path === "/api/logout") return { action: "pass" };
+  if (path === "/api/admin/view-as") return ctx.viewing.scopedClient
+    ? { action: "deny", error: "This link is only for one business." } : { action: "pass" };
   if (!ctx.viewing.canEdit) return { action: "deny", error: "This is a read-only support session. Nothing can be changed." };
   if (readOnlyView(ctx)) return { action: "deny", error: "You're looking at a business's own view, which is read-only. Go back to the agency to make changes." };
   const allowed = supportMayChange(m, path);

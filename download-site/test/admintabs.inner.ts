@@ -12,7 +12,7 @@ process.env.SETUP_SECRET_KEY = Buffer.alloc(32, 9).toString("base64");
 process.env.SITE_URL = SITE;
 for (const k of ["MOCK_FAST", "MOCK_RAILWAY", "MOCK_CF", "MOCK_RESEND", "MOCK_TELNYX", "MOCK_OAUTH", "ADMIN_EMAILS"]) delete process.env[k];
 
-const { addBuyer } = await import("../lib");
+const { addBuyer, db } = await import("../lib");
 const { updateSetup } = await import("../store");
 const { newAdminLink } = await import("../admin-web");
 
@@ -39,6 +39,39 @@ beforeAll(async () => {
   csrf = (await (await get("/admin")).text()).match(/name="t" value="([^"]+)"/)![1];
 }, 30_000);
 afterAll(() => { server?.kill(); });
+
+if (process.env.UNIFIED_LAUNCH_PLANNING === "1") {
+  test("the AWS admin can track a launch on an existing agency without changing its setup or sync identity", async () => {
+    const form = await (await get(`/admin/b/${A.id}`)).text();
+    expect(form).toContain("Launch plan");
+    expect(form).toContain("No existing Twin link");
+    expect(form).toContain("https://tabs.up.railway.app");
+    expect((await post(`/admin/b/${A.id}/launch-plan`, { launchWebsite: "http://example.com/" })).status).toBe(400);
+    const saved = await post(`/admin/b/${A.id}/launch-plan`, {
+      launchDomain: "agency.example.com", launchWebsite: "https://example.com/agency", launchWebsiteState: "published",
+    });
+    expect(saved.status).toBe(303);
+    const after = await (await get(`/admin/b/${A.id}`)).text();
+    expect(after).toContain('value="agency.example.com"');
+    expect(after).toContain('value="https://example.com/agency"');
+    expect(after).toContain("https://tabs.up.railway.app");
+    expect(after).toContain("Published");
+    expect((await get(`/admin/b/${A.id}?tab=support`)).ok).toBe(true);
+    expect(db().query("select id, code from buyers where id = ?").get(A.id)).toEqual({ id: A.id, code: A.code });
+    expect((await post(`/admin/b/${A.id}/launch-plan`, { t: "invalid", launchDomain: "wrong.example.com" })).status).toBe(403);
+  });
+  test("an invalid website cannot create a half-finished second agency record", async () => {
+    const pick = () => db().query("select id from buyers where email = ?").all("new-launch@example.com");
+    expect(pick()).toHaveLength(0);
+    const data = { owner: "Test Owner", email: "new-launch@example.com", name: "Launch Planning", launchDomain: "launch.example.com" };
+    expect((await post("/admin/buyers", { ...data, launchWebsiteState: "published" })).status).toBe(400);
+    expect(pick()).toHaveLength(0);
+    expect((await post("/admin/buyers", { ...data, launchWebsiteState: "building" })).status).toBe(200);
+    const rows = pick() as { id: number }[];
+    expect(rows).toHaveLength(1);
+    expect(await (await get(`/admin/b/${rows[0].id}`)).text()).toContain('value="launch.example.com"');
+  });
+}
 
 describe("top tabs", () => {
   test("the signed-out page has no tabs; the stylesheet is served", async () => {

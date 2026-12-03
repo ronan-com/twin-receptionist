@@ -8,7 +8,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildIcs } from "./calendarFeed";
-import { isoLocal, localDate, localToEpoch } from "./booking";
+import { localDate } from "./booking";
 import { loginProblem } from "./email";
 
 const OWNER = "jane.smith@acme.test";
@@ -149,7 +149,8 @@ test("a new receptionist books straight away, and its calendar link follows book
     expect(now).toContain(`DTSTART:${ics(slots[0].start)}`);
     expect(now).toContain("Sam Taylor");
     const found = (await hook("find", {})).json.bookings[0];
-    const later = isoLocal(localToEpoch(date, "14:00", TZ), TZ);
+    // Use a real slot: on short business days 14:00 may be outside opening hours.
+    const later = slots.at(-1)!.start;
     expect((await hook("reschedule", { booking_id: found.booking_id, new_start: later })).json.rescheduled).toBe(true);
     now = (await call("GET", path)).text;
     expect(now).toContain(`DTSTART:${ics(later)}`);

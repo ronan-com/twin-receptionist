@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { blankSettings, type Business } from "../src/lib/shared";
 import { AuthError, hashToken, resetPassword, sessionFrom, type Ctx } from "./accounts";
 import { migrate, sql } from "./db";
+import { exitView, viewAs } from "./agencies";
 import { insertClient } from "./store";
 import { ACCESS_KEY, SYNC_KEY, accessOpen, syncAllowed } from "./supportAccess";
 import {
@@ -343,10 +344,30 @@ describe("Support access", () => {
     const ctx = await sessionFrom(req("/", { headers: { cookie: cookieOf(res) } }));
     expect(ctx?.viewing?.client).toBe(clientId);
     expect(ctx?.role).toBe("customer");
-    // A business id from somewhere else is ignored: the agency console, as before.
     const t2 = (await issueLoginLink("https://app.example.com")).url.split("/").pop()!;
     const res2 = (await supportPublicRoutes(req(`/api/support/in/${t2}?c=${crypto.randomUUID()}`), `/api/support/in/${t2}`, "GET"))!;
-    expect((await sessionFrom(req("/", { headers: { cookie: cookieOf(res2) } })))?.viewing?.client).toBeNull();
+    expect(res2.status).toBe(410);
+    expect(res2.headers.has("set-cookie")).toBe(false);
+  });
+
+  test("an issued client-only grant cannot widen its session", async () => {
+    await setAccess({ enabled: true, until: null });
+    const r = (await supportPublicRoutes(req("/api/support/login-link", {
+      method: "POST", headers: bearer(), body: JSON.stringify({ scopeClientId: clientId }),
+    }), "/api/support/login-link", "POST"))!;
+    expect(r.status).toBe(200);
+    const grant = await r.json() as { url: string; scopeClientId: string };
+    expect(grant.scopeClientId).toBe(clientId);
+    const path = new URL(grant.url).pathname;
+    const opened = (await supportPublicRoutes(req(path), path, "GET"))!;
+    expect(opened.headers.get("location")).toBe("/app");
+    const getContext = () => sessionFrom(req("/", { headers: { cookie: cookieOf(opened) } }));
+    const ctx = (await getContext())!;
+    expect(ctx.role).toBe("customer");
+    expect(ctx.viewing).toMatchObject({ client: clientId, support: true, scopedClient: true });
+    await expect(exitView(ctx)).rejects.toBeInstanceOf(AuthError);
+    await expect(viewAs(ctx, { orgId, clientId: crypto.randomUUID() })).rejects.toBeInstanceOf(AuthError);
+    expect((await getContext())?.viewing?.client).toBe(clientId);
   });
 
   test("the support person can't sign in with a password", async () => {

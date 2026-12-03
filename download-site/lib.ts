@@ -162,11 +162,26 @@ export function db(): Database {
   if (_db) return _db;
   mkdirSync(PACKAGES_DIR, { recursive: true, mode: 0o700 });
   const d = new Database(join(CONFIG.dataDir, "site.db"), { create: true, strict: true });
-  // secure_delete: deleted secrets are overwritten with zeros, not left in free pages.
-  // busy_timeout first: the server and `admin.ts publish` can open a fresh site.db at the same moment.
-  d.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
-  // The whole schema setup runs under one write lock, so a second process opening the same new file waits and then finds it all done.
-  d.exec("BEGIN IMMEDIATE");
+  // Converting an older database to WAL can return SQLITE_BUSY immediately despite busy_timeout.
+  // Retry that startup operation before taking the write lock for additive schema work.
+  try {
+    d.exec("PRAGMA busy_timeout = 5000;");
+    const until = Date.now() + 5_000;
+    while (true) {
+      try { d.exec("PRAGMA journal_mode = WAL;"); break; }
+      catch (err) {
+        const code = (err as { code?: string }).code;
+        if ((code !== "SQLITE_BUSY" && code !== "SQLITE_LOCKED") || Date.now() >= until) throw err;
+        Bun.sleepSync(25);
+      }
+    }
+    // secure_delete: deleted secrets are overwritten with zeros, not left in free pages.
+    d.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
+    d.exec("BEGIN IMMEDIATE");
+  } catch (err) {
+    d.close();
+    throw err;
+  }
   try {
   d.exec(`
     CREATE TABLE IF NOT EXISTS buyers (

@@ -12,6 +12,13 @@ The setup site's running image matches the previously published installer source
 
 The default branch was an ancestor of the existing agency release line but did not contain the installer tree. This draft brings the release baseline under review; it is not a request to deploy an agency-dashboard bundle or enable a shared update channel.
 
+## Work Server prototype
+
+- `UNIFIED_LAUNCH_PLANNING=1` enables website, assigned domain and launch status on the existing AWS agency screen. It never publishes a website, changes DNS, connects a provider or sends a buyer email. It is off by default. The read-only reconciler takes stable IDs and refuses ambiguous links.
+- The client-only support contract is tested with a single-agency PostgreSQL fixture. Older agency builds do not confirm a client-only grant. The candidate must not replace the live Sage support flow until there is a safe per-agency rollout for compatible versions. A shared package publish is not a pilot.
+- `ROLLBACK_BASELINE=/path/to/isolated/baseline bun scripts/rehearse-console-rollback.ts` (from download-site) exercises the new and old installer builds against one synthetic SQLite workspace. It tests the snapshot separately and switches executable builds without reverting data. Full production recovery and existing invitation continuity are still release gates.
+- New-buyer portal sign-in and existing Twin record migration are separate unfinished work. Do not enable the prototype in production to work around them.
+
 ## Gates before cutting over
 
 1. Identify and reconcile every existing agency and pending buyer, using existing stable mappings. Account for offline or unlinked records explicitly. Fail closed on uncertain matches; no matching or merging by a name or email alone.

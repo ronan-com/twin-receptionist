@@ -81,6 +81,7 @@ export async function viewAs(ctx: Ctx, input: any): Promise<void> {
   const orgId = String(input?.orgId ?? "");
   const clientId = input?.clientId ? String(input.clientId) : null;
   if (ctx.viewing?.support) {
+    if (ctx.viewing.scopedClient) throw new AuthError("This link is only for one business.", 403);
     // The setup provider's support person: one of this agency's businesses at a time, never another agency.
     if (!clientId) throw new AuthError("Choose one of the businesses to view.", 403);
     if (orgId !== ctx.org?.id) throw new AuthError("That business isn't in this agency.", 403);
@@ -103,6 +104,7 @@ export async function viewAs(ctx: Ctx, input: any): Promise<void> {
 }
 
 export async function exitView(ctx: Ctx): Promise<void> {
+  if (ctx.viewing?.support && ctx.viewing.scopedClient) throw new AuthError("This link is only for one business.", 403);
   await sql`update sessions set view_org_id = null, view_client_id = null where token_hash = ${ctx.tokenHash}`;
 }
 

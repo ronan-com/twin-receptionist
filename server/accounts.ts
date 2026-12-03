@@ -25,7 +25,7 @@ export { readOnlyView } from "./supportChanges";
 export type Ctx = {
   // Set while the platform team is viewing as an agency or a customer (read-only).
   // `support` marks a sign-in by the setup provider's support person (Settings, "Support access").
-  viewing?: { org: string; client: string | null; business: string; support?: boolean; by?: string; canEdit?: boolean };
+  viewing?: { org: string; client: string | null; business: string; support?: boolean; scopedClient?: boolean; by?: string; canEdit?: boolean };
   tokenHash: string;
   user: { id: string; email: string; name: string; platformAdmin: boolean };
   org: { id: string; name: string } | null;
@@ -128,7 +128,7 @@ export async function sessionFrom(req: Request): Promise<Ctx | null> {
   if (!token || token.length > 100) return null;
   const tokenHash = hashToken(token);
   const [s] = await sql`
-    select s.org_id, s.view_org_id, s.view_client_id, s.support, u.id, u.email, u.name, u.platform_admin
+    select s.org_id, s.view_org_id, s.view_client_id, s.support, s.support_scoped_client_id, u.id, u.email, u.name, u.platform_admin
     from sessions s join users u on u.id = s.user_id
     where s.token_hash = ${tokenHash} and s.expires_at > now()`;
   if (!s) return null;
@@ -144,11 +144,15 @@ export async function sessionFrom(req: Request): Promise<Ctx | null> {
     }
     let client: string | null = null;
     let business = "";
-    if (s.view_client_id) {
-      const [c] = await sql`select id, data->'settings'->>'businessName' as business from clients where id = ${s.view_client_id} and org_id = ${o.id}`;
+    const requestedClient = s.support_scoped_client_id ?? s.view_client_id;
+    if (requestedClient) {
+      const [c] = await sql`select id, data->'settings'->>'businessName' as business from clients where id = ${requestedClient} and org_id = ${o.id}`;
       if (c) {
         client = c.id;
         business = c.business ?? "";
+      } else if (s.support_scoped_client_id) {
+        await sql`delete from sessions where token_hash = ${tokenHash}`;
+        return null;
       }
     }
     return {
@@ -157,7 +161,7 @@ export async function sessionFrom(req: Request): Promise<Ctx | null> {
       org: { id: o.id, name: o.name },
       role: client ? "customer" : "admin",
       // canEdit: the owner lets support make changes (the default). Only for the agency itself, never for a customer's view.
-      viewing: { org: o.name, client, business, support: true, by: supportSeller(), ...(client ? {} : { canEdit: await supportEditAllowed() }) },
+      viewing: { org: o.name, client, business, support: true, by: supportSeller(), ...(s.support_scoped_client_id ? { scopedClient: true } : {}), ...(client ? {} : { canEdit: await supportEditAllowed() }) },
     };
   }
   // The platform team stepping into an agency (or a business's customer view), read-only.

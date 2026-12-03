@@ -25,6 +25,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sendSiteMail, siteMailConfigured } from "./mailer";
 import { CONFIG, addBuyer, currentPackage, humanSize, listPackages, db, markInvited, now, setupLink, sha256, unbrand, type Buyer } from "./lib";
 import { esc } from "./pages";
+import { addLaunchBuyer, getLaunchPlan, hasTwinWorkspace, launchPlanningEnabled, parseLaunchPlan, saveLaunchPlan, websiteStates, type LaunchPlan } from "./launch-planning";
 import { agencyUrl, allow, appUrlOf, stepDone, updateInfo } from "./setup";
 import { ago, hasSyncToken, allSnapshots, deleteSyncData, dot, fetchLogs, fetchClients, history, latestSnapshot, logSupport, pushPending, requestPush, seen, supportLog, syncNow, viewAsLink, type Stored } from "./sync";
 import { alertHistory } from "./alerts";
@@ -263,6 +264,14 @@ function autoState(st: Stored | null): { text: string; tone: "ok" | "off" | "bad
 }
 const problemBadge = (st: Stored | null) => (st && st.snap.problems.length ? ` <a class="pill failed" href="/admin/problems" title="${esc(st.snap.problems.map((p) => p.kind).join(", "))}">${st.snap.problems.length} problem${st.snap.problems.length === 1 ? "" : "s"}</a>` : "");
 
+function launchPlanFields(plan: LaunchPlan = { domain: "", website: "", websiteState: "pending" }) {
+  return `<div class="three">
+<div><label class="f" for="launch-domain">Website domain (optional)</label><input id="launch-domain" name="launchDomain" maxlength="253" placeholder="example.com" value="${esc(plan.domain)}"></div>
+<div><label class="f" for="launch-website">Website URL (optional)</label><input id="launch-website" name="launchWebsite" type="url" maxlength="2048" placeholder="https://example.com" value="${esc(plan.website)}"></div>
+<div><label class="f" for="launch-website-state">Website status</label><select id="launch-website-state" name="launchWebsiteState">${Object.entries(websiteStates).map(([value, label]) => `<option value="${value}"${value === plan.websiteState ? " selected" : ""}>${label}</option>`).join("")}</select></div>
+</div>`;
+}
+
 function listPage(sid: string, email: string, q: string, filter: string, flash = "") {
   const everyone = rows();
   // The list is real agencies only. Test runs (the demo flag) sit in a small collapsed section at the bottom.
@@ -298,6 +307,7 @@ ${shown.length ? `<div class="xscroll"><table class="records buyers"><thead><tr>
   <div class="three"><div><label class="f" for="owner">Person's name</label><input id="owner" name="owner" required maxlength="80" autocomplete="off" placeholder="Dana Smith"></div>
   <div><label class="f" for="bemail">Email</label><input id="bemail" name="email" type="email" required maxlength="200" autocomplete="off" placeholder="dana@example.com"></div>
   <div><label class="f" for="name">Agency name</label><input id="name" name="name" required maxlength="120" autocomplete="off" placeholder="Acme AI"></div></div>
+  ${launchPlanningEnabled() ? launchPlanFields() : ""}
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Create agency and link</button></div></div>
 </form>
 </section>
@@ -403,6 +413,7 @@ function buyerPage(sid: string, email: string, b: Buyer, flash = "", tab: AgTab 
 <div class="linkrow"><code id="setup-link">${esc(link)}</code>${copyBtn(link)}</div>
 ${s.phase !== "done" && b.demo !== 1 && !b.revoked_at ? `<p><a class="btn o" href="/admin/b/${b.id}/email">Email them the link</a> <span class="hint">${b.invited_at ? `Last invited ${esc(when(b.invited_at))}.` : "Shows you the email first."}</span></p>` : ""}`;
   const hn = `/admin/b/${b.id}`;
+  const launch = launchPlanningEnabled() && !b.demo && !b.revoked_at ? getLaunchPlan(b.id) : null;
   let content = "";
   if (tab === "overview") {
     content = `<section class="card">
@@ -414,7 +425,15 @@ ${linkBlock}
 ${updateInfo(b, s)?.available ? `<p class="hint">An update (version ${esc(updateInfo(b, s)!.latest)}) is available for this agency. The update link is their setup link: it opens on "Update your agency".</p>` : ""}
 ${b.revoked_at ? notice("info", `This link was turned off on ${esc(when(b.revoked_at))}.`) : ""}
 ${healthOverview(b, s)}
-</section>`;
+</section>
+${launch ? `<section class="card" id="launch-plan">
+<h2>Launch plan</h2>
+<p class="hint">Track the public website here. Saving does not change DNS, hosting, setup links or live connections.</p>
+<p>Twin workspace: <b>${hasTwinWorkspace(b.id) ? "Linked to this agency" : "No existing Twin link"}</b></p>
+<form method="post" action="${hn}/launch-plan" class="body">${hiddenT(sid)}
+  ${launchPlanFields(launch)}
+  <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Save launch plan</button></div></div>
+</form></section>` : ""}`;
   } else if (tab === "setup") {
     const stuck = help.has(b.id) || st === "failed";
     content = `<section class="card setupfor${stuck ? " stuck" : ""}">
@@ -706,9 +725,11 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
     const owner = String(f.owner || "").trim().replace(/[\r\n]/g, " ").slice(0, 80);
     const email = String(f.email || "").trim().toLowerCase().slice(0, 200);
     if (!name || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Give the agency name and a real email address.").replace('class="notice ', 'class="notice flash ')), 400);
-    const b = addBuyer(name, email, false);
-    // The three details pre-fill the Brand step of their setup; the buyer can change all of them there.
-    updateSetup(b.id, (x) => { x.prefill = { ownerName: owner, ownerEmail: email, agencyName: name }; });
+    const launch = launchPlanningEnabled() ? parseLaunchPlan(f) : null;
+    if (launch?.ok === false) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", esc(launch.message))), 400);
+    const b = launch ? addLaunchBuyer({ name, owner, email, plan: launch.plan, actor: sess.email }) : addBuyer(name, email, false);
+    // These details pre-fill the existing wizard. The launch transaction also does this when enabled.
+    if (!launch) updateSetup(b.id, (x) => { x.prefill = { ownerName: owner, ownerEmail: email, agencyName: name }; });
     console.log(`[admin] ${sess.email} added buyer ${b.id}`);
     const link = setupLink(b.code);
     return c.html(page("Agency added", `<section class="card">
@@ -759,12 +780,19 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
     }
   }
 
-  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
+  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|launch-plan|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
   if (m) {
     const b = buyerById(Number(m[1]));
     if (!b) return c.html(page("Not found", `<section class="card narrow"><h1>No such agency</h1><p><a href="/admin">← All agencies</a></p></section>`), 404);
     const what = m[2];
     if (!what && method === "GET") return c.html(buyerPage(sess.sid, sess.email, b, flashOf(url), agTabOf(url.searchParams.get("tab"))));
+    if (what === "launch-plan") {
+      if (!launchPlanningEnabled() || b.demo || b.revoked_at || method !== "POST") return c.redirect(`/admin/b/${b.id}`);
+      const launch = parseLaunchPlan(f);
+      if (!launch.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(launch.message))), 400);
+      saveLaunchPlan(b.id, launch.plan, sess.email);
+      return c.redirect(`/admin/b/${b.id}#launch-plan`);
+    }
     if (what === "email" && method === "GET") {
       // "Email them the link": the exact email, before anything is sent.
       const pv = invitePreview(b);

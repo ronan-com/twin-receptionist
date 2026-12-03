@@ -168,8 +168,14 @@ describe("calling the buyer's app", () => {
     expect(seenReq.url).toBe(`${APP}/api/support/clients`);
     expect(await sync.fetchClients(b.id, APP, fake(403, { ok: false, error: "access_off" }))).toMatchObject({ ok: false, reason: "off" });
     expect(await sync.fetchClients(b.id, APP, fake(404, {}))).toMatchObject({ ok: false, reason: "refused" });
-    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url: `${APP}/api/support/in/${tok}` }), cid)).toEqual({ ok: true, url: `${APP}/api/support/in/${tok}?c=${cid}` });
-    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url: `${APP}/api/support/in/${tok}` }), "junk")).toEqual({ ok: true, url: `${APP}/api/support/in/${tok}` });
+    const url = `${APP}/api/support/in/${tok}`;
+    const scoped = await sync.viewAsLink(b.id, APP, (async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ scopeClientId: cid });
+      return Response.json({ ok: true, url, scopeClientId: cid });
+    }) as typeof fetch, cid);
+    expect(scoped).toEqual({ ok: true, url });
+    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url }), cid)).toMatchObject({ ok: false, reason: "refused" });
+    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url }), "junk")).toMatchObject({ ok: false, reason: "refused" });
   });
 });
 

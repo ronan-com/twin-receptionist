@@ -45,15 +45,42 @@ try {
   });
   const page = await browser.newPage();
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  const approvedEmbed = "https://www.loom.com/embed/9351d9496349412a9f5ee2931ba7c112";
+  const approvedShare = approvedEmbed.replace("/embed/", "/share/");
   await page.setRequestInterception(true);
   page.on("request", req => {
     // External training links are deliberately never opened. Block any unexpected external
     // subresources too, including a browser attempting to fetch a template asset.
     let local = false;
     try { local = new URL(req.url()).origin === site; } catch {}
-    void (local ? req.continue() : req.abort()).catch(() => {});
+    // A synthetic inert frame prevents Chromium's remote-network error page
+    // from affecting hit testing: no live Loom request is made.
+    void (local ? req.continue() : req.url() === approvedEmbed
+      ? req.respond({ status: 200, contentType: "text/html", body: "<!doctype html><title>Fixture recording</title>" })
+      : req.abort()).catch(() => {});
   });
-  const follow = selector => Promise.all([page.waitForNavigation(), page.click(selector)]);
+  const follow = async selector => {
+    try {
+      // Scroll first and confirm the actual hit target before dispatching a
+      // real browser click; smooth scrolling can otherwise move the target
+      // between Puppeteer's coordinates and the pointer event.
+      await page.$eval(selector, el => el.scrollIntoView({ behavior: "instant", block: "center" }));
+      await page.waitForFunction(sel => {
+        const el = document.querySelector(sel);
+        return el && [...el.getClientRects()].some(r =>
+          el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+      }, { timeout: 5000 }, selector);
+      const point = await page.$eval(selector, el => {
+        const r = [...el.getClientRects()].find(r =>
+          el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)));
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      return await Promise.all([page.waitForNavigation(), page.touchscreen.tap(point.x, point.y)]);
+    } catch (error) {
+      throw new Error(`Navigation failed for ${selector} at ${new URL(page.url()).pathname}`, { cause: error });
+    }
+  };
   const body = () => page.$eval("body", el => el.innerText);
   const fits = async label => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Phone layout overflow: " + label);
   const heading = () => page.$eval("h1", el => el.innerText);
@@ -86,12 +113,17 @@ try {
 
   await follow('a[href="/buyer/sales-kit"]');
   assert.equal(await heading(), "Sales toolkit");
-  const approvedEmbed = "https://www.loom.com/embed/9351d9496349412a9f5ee2931ba7c112";
-  const approvedShare = approvedEmbed.replace("/embed/", "/share/");
   assert.equal(await page.$eval('iframe', el => el.getAttribute("src")), approvedEmbed);
   assert.equal(await page.$eval('a[href*="loom.com/share/"]', el => el.getAttribute("href")), approvedShare);
   assert((await body()).includes("Your first seven days"));
   await fits("sales toolkit");
+  // The mobile back link must be a single hit target, not split across two
+  // lines with the centre of its bounding rectangle in another element.
+  assert.equal(await page.$eval('a[href="/buyer"]', el => el.getClientRects().length), 1);
+  assert(await page.$eval('iframe', el => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 200 && rect.height >= 230;
+  }));
   await back();
 
   // Shared library is visible only inside the buyer session.

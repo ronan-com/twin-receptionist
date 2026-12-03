@@ -91,5 +91,5 @@ export function salesKitPage(brand: string): string {
   <details><summary>What do I say to a business?</summary><p>Hi, I’m with ${esc(brand)}. We help businesses answer customer calls and book appointments when their team is busy. I thought this might be useful for your business. Would you be open to a quick demonstration?</p></details>
   <details><summary>How do I price my service?</summary><p>Start with <a href="/buyer/packages">your sales packages</a> and check that the price covers your software, call costs and time. Explain exactly what calls, bookings and support the customer receives.</p></details>
   <details><summary>Before taking your first payment</summary><p>Check that your business registration, invoicing and payment arrangements, service terms and privacy information are appropriate for where you operate. Test the service and understand your ongoing costs.</p></details>
-  <p><a href="/buyer/training">View training guides</a> · <a href="/buyer">Back to buyer portal</a></p></section>`;
+  <p><a href="/buyer/training">View training guides</a></p><p><a href="/buyer">Back to buyer portal</a></p></section>`;
 }

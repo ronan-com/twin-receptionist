@@ -79,7 +79,7 @@ export function salesKitPage(brand: string): string {
     ["Find and speak to customers.", "Find relevant businesses, explain the benefit in a personal message, and offer a short demonstration."],
     ["Bring your first customer onboard.", "Agree on a price that covers ongoing costs and time, confirm service terms, add the business and test the receptionist before going live."],
   ];
-  return `<section class="card"><h2>Your first customer</h2><p>You don't need to know everything to get started. Here's a simple path to selling your AI receptionist service.</p></section>
+  return `<section class="card"><h2>Your first customer</h2><p>You don't need to know everything to get started. Here's a simple path to selling your AI receptionist service.</p><p><a href="/buyer">Back to buyer portal</a></p></section>
   ${outreachWalkthrough(true)}
   <section class="card"><h2>Downloads</h2><p>Use these templates at your own pace to find and support your first customer.</p><ul>${links}</ul>
   <details><summary>Where do I find leads?</summary><p>Choose an industry that takes phone enquiries or appointments. Look at public business directories, business websites and current receptionist job adverts. Record the business's published contact details, source, date checked and reason it is a relevant lead. The prospect sheet is a blank template, not a pre-verified lead database. Respect applicable marketing rules and opt-outs; don't send bulk or irrelevant messages.</p></details>
@@ -91,5 +91,5 @@ export function salesKitPage(brand: string): string {
   <details><summary>What do I say to a business?</summary><p>Hi, I’m with ${esc(brand)}. We help businesses answer customer calls and book appointments when their team is busy. I thought this might be useful for your business. Would you be open to a quick demonstration?</p></details>
   <details><summary>How do I price my service?</summary><p>Start with <a href="/buyer/packages">your sales packages</a> and check that the price covers your software, call costs and time. Explain exactly what calls, bookings and support the customer receives.</p></details>
   <details><summary>Before taking your first payment</summary><p>Check that your business registration, invoicing and payment arrangements, service terms and privacy information are appropriate for where you operate. Test the service and understand your ongoing costs.</p></details>
-  <p><a href="/buyer/training">View training guides</a></p><p><a href="/buyer">Back to buyer portal</a></p></section>`;
+  <p><a href="/buyer/training">View training guides</a></p></section>`;
 }

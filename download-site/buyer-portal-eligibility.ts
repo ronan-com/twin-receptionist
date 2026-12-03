@@ -1,6 +1,7 @@
 // A local provisioning receipt establishes which installation belongs to a Twin workspace.
 // It can predate invitation acceptance. Only a trusted inventory importer may supply the
 // reviewed identity below. There is deliberately no HTTP route for writing it.
+import type { Database } from "bun:sqlite";
 import { db } from "./lib";
 
 // SQLite can reuse buyers.id after deletion. Pin the pilot to the original row
@@ -12,22 +13,31 @@ export function sageBuyerPortalEnabled() {
   return scope === "1" || pilotScope.test(scope);
 }
 
-function hasTable(table: string) {
-  return !!db().query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+function hasTable(table: string, d = db()) {
+  return !!d.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
 }
 
-function twinMapping(buyerId: number): string | null {
-  if (!hasTable("twin_portal_setups")) return null;
-  const row = db().query("SELECT portal_buyer_id FROM twin_portal_setups WHERE buyer_id = ?")
+function twinMapping(buyerId: number, d = db()): string | null {
+  if (!hasTable("twin_portal_setups", d)) return null;
+  const row = d.query("SELECT portal_buyer_id FROM twin_portal_setups WHERE buyer_id = ?")
     .get(buyerId) as { portal_buyer_id: string } | null;
   return row?.portal_buyer_id ?? null;
 }
 
-type Review = { twin_id: string; subject: string | null; email: string | null };
+function unambiguousMapping(d: Database, buyerId: number, twinId: string): boolean {
+  const count = d.query(`SELECT count(*) AS n FROM twin_portal_setups
+    WHERE buyer_id = ? OR portal_buyer_id = ? COLLATE NOCASE`).get(buyerId, twinId) as { n: number };
+  return count.n === 1;
+}
 
-function review(buyerId: number): Review | null {
-  if (!hasTable("buyer_portal_twin_reviews")) return null;
-  return db().query("SELECT twin_id, subject, email FROM buyer_portal_twin_reviews WHERE buyer_id = ?")
+type Review = { twin_id: string; subject: string | null; email: string | null; revision: number };
+const reviewTable = "buyer_portal_twin_reviews";
+const hasRevision = (d: Database) => !!d.query("SELECT 1 FROM pragma_table_info('buyer_portal_twin_reviews') WHERE name='revision'").get();
+
+function review(buyerId: number, d = db()): Review | null {
+  if (!hasTable(reviewTable, d)) return null;
+  // The original schema has no revision. Its existing reviewed rows start at 1.
+  return d.query(`SELECT twin_id, subject, email, ${hasRevision(d) ? "revision" : "1 AS revision"} FROM buyer_portal_twin_reviews WHERE buyer_id = ?`)
     .get(buyerId) as Review | null;
 }
 
@@ -40,47 +50,75 @@ export function portalBuyerEligible(buyerId: number): boolean {
   }
   const mapped = twinMapping(buyerId);
   const stored = review(buyerId);
-  if (!mapped && !stored) return true; // Sage-native record. Caller still checks mailbox, demo and revocation.
-  if (!stored?.subject || stored.twin_id !== mapped) return false;
+  if (mapped === null && !stored) return true; // Sage-native record. Caller still checks mailbox, demo and revocation.
+  if (!mapped || !stored?.subject || stored.twin_id !== mapped || !unambiguousMapping(db(), buyerId, mapped)) return false;
   return !!db().query("SELECT 1 FROM buyers WHERE id = ? AND lower(trim(email)) = ? AND revoked_at IS NULL AND demo = 0")
     .get(buyerId, stored.email);
 }
 
-type ReviewedTwinAccess = { buyerId: number; twinId: string } & (
+export type ReviewedTwinAccess = { buyerId: number; twinId: string } & (
   { state: "accepted"; subject: string; email: string } | { state: "withheld" }
 );
+
+/** Shared preflight for the offline planner and writer. No schema or credential changes here. */
+export function inspectReviewedTwinAccess(d: Database, input: ReviewedTwinAccess) {
+  if (!Number.isSafeInteger(input.buyerId) || input.buyerId < 1 || !input.twinId ||
+    twinMapping(input.buyerId, d) !== input.twinId ||
+    !unambiguousMapping(d, input.buyerId, input.twinId) ||
+    !d.query("SELECT 1 FROM buyers WHERE id=?").get(input.buyerId))
+    throw new Error("An exact unambiguous existing Twin-to-Sage mapping is required.");
+  if (input.state !== "accepted" && input.state !== "withheld") throw new Error("Unrecognised invitation state.");
+  const subject = input.state === "accepted" ? input.subject : null;
+  const email = input.state === "accepted" ? input.email.trim().toLowerCase() : null;
+  if (input.state === "accepted" && (!subject || !subject.trim() || subject.length > 256 || !email ||
+    !d.query("SELECT 1 FROM buyers WHERE id = ? AND lower(trim(email)) = ? AND revoked_at IS NULL AND demo = 0").get(input.buyerId, email)))
+    throw new Error("The reviewed account must match the active buyer's mailbox.");
+
+  const prior = review(input.buyerId, d);
+  if (prior && (prior.twin_id !== input.twinId || !Number.isSafeInteger(prior.revision) || prior.revision < 1))
+    throw new Error("Resolve the conflicting workspace mapping or review first.");
+  if (hasTable(reviewTable, d) && d.query(`SELECT 1 FROM buyer_portal_twin_reviews
+    WHERE buyer_id<>? AND (twin_id=? COLLATE NOCASE OR (? IS NOT NULL AND subject=?))`)
+    .get(input.buyerId, input.twinId, subject, subject))
+    throw new Error("The reviewed workspace or account conflicts with another buyer.");
+  const unchanged = !!prior && prior.subject === subject && prior.email === email;
+  if (!unchanged && prior?.subject && subject) throw new Error("Withdraw the previous account before reviewing a replacement.");
+  const revision = prior?.revision ?? 0;
+  if (!unchanged && revision >= Number.MAX_SAFE_INTEGER) throw new Error("Review revision cannot advance.");
+  return { subject, email, revision, unchanged };
+}
 
 /** Called only after reconciling the original stable IDs and verifying the authoritative invitation/account state.
  * Retain a withheld row so dropping a mapping cannot turn a reviewed Twin identity into a native Sage login.
  * Repeating the same decision leaves an active session alone. A changed decision invalidates outstanding grants.
+ * The offline CLI additionally checks an expected revision and buyer fingerprint before calling this writer.
  */
-export function recordReviewedTwinAccess(input: ReviewedTwinAccess): void {
-  const d = db();
+export function recordReviewedTwinAccess(input: ReviewedTwinAccess, d = db()): void {
   d.transaction(() => {
-    if (!Number.isSafeInteger(input.buyerId) || input.buyerId < 1 || !input.twinId || twinMapping(input.buyerId) !== input.twinId)
-      throw new Error("An exact existing Twin-to-Sage mapping is required.");
-    if (input.state !== "accepted" && input.state !== "withheld") throw new Error("Unrecognised invitation state.");
-    const subject = input.state === "accepted" ? input.subject : null;
-    const email = input.state === "accepted" ? input.email.trim().toLowerCase() : null;
-    if (input.state === "accepted" && (!subject || !subject.trim() || subject.length > 256 || !email ||
-      !d.query("SELECT 1 FROM buyers WHERE id = ? AND lower(trim(email)) = ? AND revoked_at IS NULL AND demo = 0").get(input.buyerId, email)))
-      throw new Error("The reviewed account must match the active buyer's mailbox.");
-
+    const current = inspectReviewedTwinAccess(d, input);
+    if (current.unchanged) return;
     d.exec(`CREATE TABLE IF NOT EXISTS buyer_portal_twin_reviews (
       buyer_id INTEGER PRIMARY KEY REFERENCES buyers(id) ON DELETE CASCADE,
       twin_id TEXT NOT NULL UNIQUE, subject TEXT UNIQUE, email TEXT,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1),
       CHECK ((subject IS NULL) = (email IS NULL))
     )`);
-    const prior = review(input.buyerId);
-    if (prior && prior.twin_id !== input.twinId) throw new Error("Resolve the conflicting workspace mapping first.");
-    if (prior && prior.subject === subject && prior.email === email) return;
-    if (prior?.subject && subject) throw new Error("Withdraw the previous account before reviewing a replacement.");
-    d.query(`INSERT INTO buyer_portal_twin_reviews (buyer_id,twin_id,subject,email) VALUES (?,?,?,?)
-      ON CONFLICT(buyer_id) DO UPDATE SET subject=excluded.subject, email=excluded.email`)
-      .run(input.buyerId, input.twinId, subject, email);
+    if (!hasRevision(d))
+      d.exec("ALTER TABLE buyer_portal_twin_reviews ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1)");
+    // The previous executable can update these same rows during a rollback.
+    // Its writer has no revision column in the UPDATE clause.
+    d.exec(`CREATE TRIGGER IF NOT EXISTS buyer_review_legacy_revision
+      AFTER UPDATE OF subject,email ON buyer_portal_twin_reviews
+      WHEN NEW.revision=OLD.revision AND (NEW.subject IS NOT OLD.subject OR NEW.email IS NOT OLD.email)
+      BEGIN
+        UPDATE buyer_portal_twin_reviews SET revision=OLD.revision+1 WHERE buyer_id=NEW.buyer_id;
+      END`);
+    d.query(`INSERT INTO buyer_portal_twin_reviews (buyer_id,twin_id,subject,email,revision) VALUES (?,?,?,?,?)
+      ON CONFLICT(buyer_id) DO UPDATE SET subject=excluded.subject,email=excluded.email,revision=excluded.revision`)
+      .run(input.buyerId, input.twinId, current.subject, current.email, current.revision + 1);
     // An inventory can be reviewed before either service is enabled or its auth tables have been created.
     for (const table of ["buyer_portal_codes", "buyer_portal_sessions"]) {
-      if (hasTable(table)) d.query(`DELETE FROM ${table} WHERE buyer_id = ?`).run(input.buyerId);
+      if (hasTable(table, d)) d.query(`DELETE FROM ${table} WHERE buyer_id = ?`).run(input.buyerId);
     }
   }).immediate();
 }

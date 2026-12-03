@@ -183,7 +183,7 @@ test("source IP limits survive cookie rotation and code guessing exhausts only t
 });
 
 test("AppDeploy provisioning predates identity acceptance; withdrawal invalidates a reviewed session", async () => {
-  const b = fixture("mapped"), twinId = crypto.randomUUID();
+  const b = fixture("mapped"), twinId = "1ab30001-b333-4111-8111-000000000001";
   db().exec("CREATE TABLE twin_portal_setups (portal_buyer_id TEXT PRIMARY KEY, buyer_id INTEGER UNIQUE REFERENCES buyers(id), created_at TEXT NOT NULL)");
   db().query("INSERT INTO twin_portal_setups VALUES (?, ?, ?)").run(twinId, b.id, new Date().toISOString());
   const accepted = { buyerId: b.id, twinId, email: b.email, subject: "fixture-account", state: "accepted" } as const;
@@ -196,6 +196,13 @@ test("AppDeploy provisioning predates identity acceptance; withdrawal invalidate
   const client = await signIn(b);
   recordReviewedTwinAccess(accepted);
   expect((await client.visit("/buyer")).html).toContain(b.name);
+  // A later legacy import can introduce a different-case spelling on a second row.
+  const other = fixture("ambiguous-mapping");
+  db().query("INSERT INTO twin_portal_setups VALUES (?, ?, ?)").run(twinId.toUpperCase(), other.id, new Date().toISOString());
+  expect(portalBuyerEligible(b.id)).toBe(false);
+  expect(portalBuyerEligible(other.id)).toBe(false);
+  expect((await client.visit("/buyer")).html).not.toContain(b.name);
+  db().query("DELETE FROM twin_portal_setups WHERE buyer_id=?").run(other.id);
   expect(() => recordReviewedTwinAccess({ ...accepted, subject: "different-account" })).toThrow();
   recordReviewedTwinAccess({ ...accepted, state: "withheld" });
   recordReviewedTwinAccess(accepted);

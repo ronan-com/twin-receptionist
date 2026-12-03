@@ -33,7 +33,7 @@ const table = (d: Database, name: string) => !!d.query("SELECT 1 FROM sqlite_mas
 const eligible = (d: Database, buyerId: number) => Number.isSafeInteger(buyerId) && buyerId > 0 &&
   !!d.query("SELECT 1 FROM buyers WHERE id=? AND revoked_at IS NULL AND demo=0").get(buyerId);
 
-function saved(d: Database, name: "sales_offer_standard" | "sales_offer_agency" | "sales_offer_published", id: number): PublishedSalesOffer | null {
+export function readStoredSalesOffer(d: Database, name: "sales_offer_standard" | "sales_offer_agency" | "sales_offer_published", id: number): PublishedSalesOffer | null {
   if (!table(d, name)) return null;
   const row = d.query(`SELECT packages, revision FROM ${name} WHERE ${name === "sales_offer_standard" ? "id" : "buyer_id"}=?`).get(id) as
     { packages: string; revision: number } | null;
@@ -45,11 +45,11 @@ function saved(d: Database, name: "sales_offer_standard" | "sales_offer_agency" 
 
 /** Caller provides authenticated buyer ID, never an ID supplied by a browser. null is the operator standard. */
 function read(d: Database, buyerId: number | null): SalesOffer {
-  const owned = buyerId === null ? saved(d, "sales_offer_standard", 1) : saved(d, "sales_offer_agency", buyerId);
+  const owned = buyerId === null ? readStoredSalesOffer(d, "sales_offer_standard", 1) : readStoredSalesOffer(d, "sales_offer_agency", buyerId);
   const inherited = buyerId !== null && !owned;
-  const source = inherited ? saved(d, "sales_offer_standard", 1) : owned;
+  const source = inherited ? readStoredSalesOffer(d, "sales_offer_standard", 1) : owned;
   const packages = source?.packages ?? clone(defaults);
-  const published = buyerId === null ? null : saved(d, "sales_offer_published", buyerId);
+  const published = buyerId === null ? null : readStoredSalesOffer(d, "sales_offer_published", buyerId);
   return { packages, revision: source?.revision ?? 0, inherited, websiteRevision: published?.revision ?? 0,
     websitePublished: !!published && JSON.stringify(published.packages) === JSON.stringify(packages) };
 }
@@ -64,10 +64,10 @@ export function readSalesOffer(d: Database, buyerId: number | null): SalesOffer 
 
 /** Internal projection for an authorized/bound website renderer. No public route, host binding or live publication here. */
 export function getPublishedSalesOffer(d: Database, buyerId: number): PublishedSalesOffer | null {
-  return d.transaction(() => eligible(d, buyerId) ? saved(d, "sales_offer_published", buyerId) : null).deferred();
+  return d.transaction(() => eligible(d, buyerId) ? readStoredSalesOffer(d, "sales_offer_published", buyerId) : null).deferred();
 }
 
-function ensure(d: Database) {
+export function ensureSalesOfferStorage(d: Database) {
   d.exec(`CREATE TABLE IF NOT EXISTS sales_offer_standard (
     id INTEGER PRIMARY KEY CHECK(id=1), packages TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0));
     CREATE TABLE IF NOT EXISTS sales_offer_agency (
@@ -129,7 +129,7 @@ export function handleSalesOffer(d: Database, buyerId: number | null, form: Offe
       if (current.inherited || current.revision === 0) return bad("Save your agency's own packages before publishing a snapshot.");
       if (current.websiteRevision !== website) return stale();
       if (current.websiteRevision >= Number.MAX_SAFE_INTEGER) return stale();
-      ensure(d);
+      ensureSalesOfferStorage(d);
       d.query(`INSERT INTO sales_offer_published(buyer_id,packages,revision) VALUES(?,?,?)
         ON CONFLICT(buyer_id) DO UPDATE SET packages=excluded.packages, revision=excluded.revision`)
         .run(buyerId, JSON.stringify(current.packages), current.websiteRevision + 1);
@@ -137,7 +137,7 @@ export function handleSalesOffer(d: Database, buyerId: number | null, form: Offe
     }
     const next = current.inherited ? 1 : current.revision + 1;
     if (!Number.isSafeInteger(next)) return stale();
-    ensure(d);
+    ensureSalesOfferStorage(d);
     if (buyerId === null) {
       d.query(`INSERT INTO sales_offer_standard(id,packages,revision) VALUES(1,?,?)
         ON CONFLICT(id) DO UPDATE SET packages=excluded.packages, revision=excluded.revision`).run(JSON.stringify(packages), next);

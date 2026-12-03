@@ -42,6 +42,42 @@ The trusted, local integration point is `recordReviewedTwinAccess` in `download-
 
 Before import, obtain an authorized, complete inventory of Twin workspaces, identity subjects, current invitation states, expiry/acceptance history and their existing installer mappings. Reconcile missing or changed records, duplicate emails and stale memberships. A setup receipt, a displayed name and a mailbox match are each insufficient proof of Twin acceptance. Keep pending, expired, revoked, and disputed records on the existing continuity path until their status is resolved. Reconcile Sage-native rows too, before opening access service-wide. An unmapped native row with a unique eligible email can sign in when it falls within the configured Sage scope.
 
+### Offline reviewed identity decisions
+
+After reconciliation and authorized verification of the current authoritative account and invitation state, prepare a private JSON manifest. Each decision uses the **exact stored** Twin ID spelling, the existing Sage buyer ID, the buyer's original 64-character lower-hex `code_hash` fingerprint (not their private setup code), and the current local review revision. Revision is 0 if no review exists, 1 for an existing row in the legacy unversioned table, and otherwise the row's recorded `revision`. Inspect these values only in a private, authorized local staging environment. Example (all values fictional):
+
+```json
+{
+  "decisions": [
+    {
+      "buyerId": 42,
+      "twinId": "aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa",
+      "buyerFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedRevision": 0,
+      "state": "accepted",
+      "subject": "synthetic-account",
+      "email": "fixture@example.test"
+    },
+    {
+      "buyerId": 43,
+      "twinId": "bbbbbbbb-1111-4444-8888-bbbbbbbbbbbb",
+      "buyerFingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "expectedRevision": 0,
+      "state": "withheld"
+    }
+  ]
+}
+```
+
+From `download-site/` on an authorized isolated copy:
+
+```sh
+bun buyer-portal-review-import.ts /path/to/staging/site.db /path/to/private/review.json
+bun buyer-portal-review-import.ts /path/to/staging/site.db /path/to/private/review.json --apply
+```
+
+The first command opens the existing database read-only and returns aggregate counts only; the second explicitly applies the entire batch in one transaction. Every row must match an active accepted account's mailbox or a withheld decision, the original buyer fingerprint and an exact unambiguous stable mapping. A changed decision invalidates outstanding codes, sessions and cascading grants; unchanged decisions preserve them. A repeated identical manifest is harmless only at its expected or immediately resulting revision. Withdrawing and later re-accepting requires freshly reviewed revisions; replay of an earlier acceptance cannot regrant access. Withhold before replacing an accepted identity, then obtain a fresh current revision and a separate authoritative review. No import sends mail, enables portal flags, activates an AppDeploy invitation or creates a mapping. Review manifests contain private identity data and must not be committed or shared. Never use an older unversioned writer while review migration is active. An operator must reconcile any rejected batch before retrying; do not guess revisions to force a change.
+
 The invitation sender checks portal eligibility on each preview and send. Twin records depend on the reviewed import described above. There is no import of AppDeploy codes, cookies or sessions here. Old invitations may contain a browser fragment on a host controlled by AppDeploy. Their issuer must support continued resolution or an authorized, tested replacement flow. Keep that path operational until tests prove accepted, pending, expired and revoked cases using authoritative data and fresh codes. Record changes to the authoritative account or invitation state during transition and withdraw or refresh local decisions as appropriate.
 
 ## Storage and trust boundaries

@@ -60,7 +60,9 @@ try {
   const back = () => follow('a[href="/buyer"]');
   const change = async (selector, value) => {
     await page.click(selector, { clickCount: 3 });
-    await page.keyboard.press("Control+a");
+    await page.keyboard.down("Control");
+    await page.keyboard.press("a");
+    await page.keyboard.up("Control");
     await page.type(selector, value);
   };
 

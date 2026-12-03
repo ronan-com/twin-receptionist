@@ -1,0 +1,40 @@
+/* Generated using AppDeploy UI skill */
+body[data-twin-inline] {
+  --ink: #111b26;
+  --muted: #65717d;
+  --line: #e9edf0;
+  --bg: #fff;
+  --card: #fff;
+  color: var(--ink);
+  background: #fff;
+}
+body[data-twin-inline] > .ribbon,
+body[data-twin-inline] > .top { display: none; }
+
+body[data-twin-inline] .wiz {
+  --accent: var(--twin-inline-accent, #0875c9);
+  --indigo: var(--twin-inline-accent, #0875c9);
+  --indigo-soft: #f0f7fd;
+  --indigo-line: #d5e8f7;
+  max-width: 980px;
+  padding: 0 1px 18px;
+  gap: 22px;
+  margin: 0 auto;
+}
+body[data-twin-inline] .wiz .card {
+  box-shadow: none;
+  border-radius: 20px;
+  border-color: var(--line);
+  background: #fff;
+}
+body[data-twin-inline] .wiz h1,
+body[data-twin-inline] .wiz h2 { color: var(--ink); letter-spacing: -.04em; }
+body[data-twin-inline] .wiz .btn.p:not(.prov),
+body[data-twin-inline] .wiz .btn.p:not(.prov):hover { background: var(--accent); border-color: var(--accent); color: var(--twin-inline-button-ink, #fff); }
+body[data-twin-inline] .wiz .phonebar { margin-top: 0; }
+@media (min-width: 960px) {
+  body[data-twin-inline] .wiz { grid-template-columns: 195px minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  body[data-twin-inline] .wiz .card { padding-inline: 16px; }
+}

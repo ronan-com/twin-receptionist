@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inviteExpired } from "./invite-renewal";
+import { newTwinFormSession, twinInlineRequest, twinInlineResponse, verifyTwinForm, type TwinInline } from "./twin-inline-setup";
 import { ANY_MOCK, CODE_RE, CONFIG, db, extractCode, findBuyer, productionGuard, siteUrlWarnings, type Buyer } from "./lib";
 import { loadContent } from "./content";
 import { chatEnabled, chatReply, parseChatBody } from "./chat";
@@ -58,6 +59,8 @@ console.log(`content: ${[...content.values()].filter((h) => !h.placeholder).leng
 { const missing = [...content.values()].filter((h) => h.placeholder).map((h) => h.id); if (missing.length && !ANY_MOCK) console.warn(`WARNING: no how-to file for ${missing.join(", ")} (short built-in text is shown). Copy handoff-content/providers into download-site/content/providers before building.`); }
 
 const ASSETS: Record<string, { body: Uint8Array; type: string }> = {
+  "/twin-setup.css": { body: readFileSync(join(import.meta.dir, "public/twin-setup.css")), type: "text/css; charset=utf-8" },
+  "/twin-setup.js": { body: readFileSync(join(import.meta.dir, "public/twin-setup.js")), type: "text/javascript; charset=utf-8" },
   "/styles.css": { body: readFileSync(join(import.meta.dir, "public/styles.css")), type: "text/css; charset=utf-8" },
   "/favicon.svg": { body: readFileSync(join(import.meta.dir, "public/favicon.svg")), type: "image/svg+xml" },
   "/dashboard-preview.js": { body: readFileSync(join(import.meta.dir, "public/dashboard-preview.js")), type: "text/javascript; charset=utf-8" },
@@ -104,7 +107,8 @@ function cookie(req: Request, name: string) {
   const m = (req.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]{16,64})`));
   return m ? m[1] : null;
 }
-function session(req: Request): { sid: string; set?: string } {
+function session(req: Request, inline?: TwinInline): { sid: string; set?: string } {
+  if (inline) return { sid: inline.formSession = newTwinFormSession() };
   const sid = cookie(req, "ws");
   if (sid) return { sid };
   const n = newSessionId();
@@ -192,9 +196,9 @@ const CHAT = /^\/setup\/([^/]*)\/chat$/;
 const ACTION = /^\/setup\/([^/]*)\/a\/([a-z-]{2,40})$/;
 const OLD = /^\/download\/([^/]*)(?:\/.*)?$/;
 
-async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response> {
+async function handle(req: Request, srv: Bun.Server<unknown>, inline?: TwinInline): Promise<Response> {
   const url = new URL(req.url);
-  const path = url.pathname;
+  const path = inline?.path || url.pathname;
   const method = req.method;
   const isGet = method === "GET" || method === "HEAD";
 
@@ -202,7 +206,7 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
   if (path === "/api/tls-allowed") return tlsAllowedResponse(req, url);
   const publicOffer = publicOfferRoute(req, url);
   if (publicOffer) return publicOffer;
-  const own = await serveOwnHost(req, (r) => handle(r, srv));
+  const own = inline ? null : await serveOwnHost(req, (r) => handle(r, srv));
   if (own) return own;
 
   if (isGet && path === "/") return html(homePage());
@@ -439,7 +443,8 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
     if (text.length > 16 * 1024) return json({ error: "That was too long." }, 413);
     const body = parseChatBody(text);
     const sid = cookie(req, "ws");
-    if (!sameOrigin(req) || (b && (!sid || !csrfOk(sid, code, body.t)))) return json({ error: "Please reload the page and try again." }, 403);
+    const valid = inline ? !!verifyTwinForm(code, body.t) : !!sid && csrfOk(sid, code, body.t);
+    if (!sameOrigin(req) || (b && !valid)) return json({ error: "Please reload the page and try again." }, 403);
     if (!body.ok) return json({ error: body.error }, 400);
     const wait = (b ? allow(`chat:${b.id}`, 15, 10 * 60_000) : 0) || allow(`chatip:${ip}`, 30, 10 * 60_000) || allow("chat:all", 3000, 24 * 3600_000);
     if (wait) return json({ error: `You've asked a lot in a short time. Please wait ${wait > 90 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`} and try again.` }, 429, { "Retry-After": String(wait) });
@@ -456,7 +461,7 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
     const r = lookupBuyer(m[1], ip);
     if (r.error) return r.error;
     const b = r.buyer!;
-    const sess = session(req);
+    const sess = session(req, inline);
     let s = getSetup(b.id);
     if (url.searchParams.get("preview") === "dashboard" && s.phase !== "done") return html(dashboardPreview(`/setup/${m[1]}`, url.searchParams.get("section"), url.searchParams.get("view")));
     const flash = s.flash;
@@ -484,10 +489,12 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
     const r = lookupBuyer(m[1], ip);
     if (r.error) return r.error;
     const b = r.buyer!;
-    const sid = cookie(req, "ws");
     const f = await readForm(req);
     if (!f) return respond("Too large", 413);
-    if (!sameOrigin(req) || !sid || !csrfOk(sid, m[1], f.t || "")) return html(forbiddenPage(), 403);
+    const token = f.t || "";
+    const sid = inline ? verifyTwinForm(m[1], token) : cookie(req, "ws");
+    if (!sameOrigin(req) || !sid || (!inline && !csrfOk(sid, m[1], token))) return html(forbiddenPage(), 403);
+    if (inline) inline.formSession = sid;
     // "Locked out? Reset your owner password": the one-time link is shown on this response only, never saved.
     if (m[2] === "owner-reset") {
       const s0 = getSetup(b.id);
@@ -539,7 +546,11 @@ const opts = {
   maxRequestBodySize: 3 * 1024 * 1024, // 128 KB is plenty for every route except /api/tickets (a screenshot of up to 2 MB); each route checks its own size
   development: false,
   idleTimeout: 60,
-  fetch: handle,
+  async fetch(req: Request, srv: Bun.Server<unknown>) {
+    const inline = twinInlineRequest(req, { mock: ANY_MOCK, fixtureParent: process.env.TWIN_INLINE_FIXTURE_PARENT });
+    if (!inline) return handle(req, srv);
+    return twinInlineResponse(await handle(req, srv, inline), inline);
+  },
   error(e: Error) {
     console.error(`[server] ${e?.name || "error"}`); // never the message: it could quote a request
     return new Response("Something went wrong.", { status: 500, headers: { ...SECURITY_HEADERS, "Content-Type": "text/plain" } });

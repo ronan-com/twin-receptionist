@@ -26,6 +26,7 @@ import { noteStepError } from "./wizhelp";
 import { statusRev, wizardPage } from "./wizard";
 import { dashboardPreview } from "./dashboard-preview";
 import { adminRoute } from "./admin-web";
+import { twinProvision } from "./twin-portal";
 import { inactivePage, startRoute } from "./genericlink";
 import { ticketsApi } from "./tickets";
 import { brokerApi } from "./broker";
@@ -205,6 +206,13 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
   const ip = clientIp(req, srv);
   const r0 = allow(`ip:${ip}`, CONFIG.requestsPerMinute, 60_000);
   if (r0) return tooMany(r0);
+
+  // Twin portal: one-use owner-authorized private setup preparation.
+  if (path === "/api/twin/provision") {
+    const wait = allow(`twin-provision:${ip}`, 60, 60_000);
+    if (wait) return tooMany(wait);
+    return twinProvision(req);
+  }
 
   // ---- "Login with Railway / Telnyx / OpenRouter" (oauth.ts). The fakes only answer when MOCK_OAUTH=1. ----
   if (path.startsWith("/__mock/oauth/")) { const r = await mockOAuthRoute(req, url); if (r) return r; return html(notFoundPage(), 404); }

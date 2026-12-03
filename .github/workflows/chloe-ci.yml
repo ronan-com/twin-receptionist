@@ -5,7 +5,7 @@ on:
   push:
     branches: [own-phone-account, demo-flow, "fix-*", "delete-*", add-ci, chloe-finish]
   pull_request:
-    branches: [own-phone-account]
+    branches: [main, own-phone-account]
   workflow_dispatch:
 concurrency:
   group: chloe-ci-${{ github.ref }}

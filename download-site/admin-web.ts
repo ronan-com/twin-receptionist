@@ -1101,7 +1101,7 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       return c.html(page("View as a client", `<section class="card">
 <h1>View as a client of ${esc(b.name)}</h1>
-<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens only that business's dashboard on compatible agency versions, through a link that works once for 60 seconds. On older versions, you can choose agency-wide support and select the business inside the agency dashboard.</p>
+<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens only that business's dashboard on compatible agency versions, through a link that works once for 60 seconds. On older versions, you can choose agency-wide support to open the selected business where the app supports direct links.</p>
 ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th>Business</th><th></th></tr></thead><tbody>${r.clients.map((cl) => `<tr><td data-l="Business">${esc(cl.name || "(no name yet)")}</td><td data-l=""><form method="post" action="/admin/b/${b.id}/view-as">${hiddenT(sess.sid)}<input type="hidden" name="client" value="${esc(cl.id)}"><button class="btn p" type="submit">View as</button></form></td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">They have no businesses yet.</p>`}
 <p><a href="/admin/b/${b.id}?tab=support">← Back to ${esc(b.name)}</a></p>
 </section>`, sess));
@@ -1116,22 +1116,26 @@ ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th
         logSupport(b.id, sess.email, "sync-now", r.ok ? "ok" : r.reason);
         return c.redirect(`/admin/b/${b.id}?tab=support&m=${r.ok ? "sync-ok" : `sync-${r.reason}`}`);
       }
-      const r = await viewAsLink(b.id, url, fetch, String(f.client || ""));
+      const client = String(f.client || "");
+      const r = await viewAsLink(b.id, url, fetch, client, f.allowLegacyAgency === "yes");
       result.ok = r.ok;
-      logSupport(b.id, sess.email, "view-as", r.ok ? "link issued" : `refused: ${r.reason}`);
+      const note = !r.ok ? `refused: ${r.reason}` : r.legacyAgency ? "agency-wide link issued for selected business" : "link issued";
+      logSupport(b.id, sess.email, "view-as", note);
       if (!r.ok && r.reason === "scope-unsupported" && f.client) {
         return c.html(page("Agency support", `<section class="card narrow">
 <h1>This version offers agency-wide support</h1>
-<p>The app cannot issue a sign-in limited to the selected business. To view the business, open the agency support dashboard and choose it there. The agency controls support access and editing.</p>
+<p>The app cannot issue a sign-in limited to the selected business. Agency-wide support can access other businesses in this agency. The link opens the selected business on versions that support direct links. The agency controls support access and editing.</p>
 <form method="post" action="/admin/b/${b.id}/view-as">${hiddenT(sess.sid)}
-<button class="btn p" type="submit">Request agency-wide support link</button></form>
+<input type="hidden" name="client" value="${esc(client)}">
+<button class="btn p" type="submit" name="allowLegacyAgency" value="yes">Request agency-wide support link</button></form>
 <p><a href="/admin/b/${b.id}?tab=support">Back to support tools</a></p></section>`, sess));
       }
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       // A page with a link, not a redirect: the site's form-action rule keeps forms from sending the browser elsewhere.
       return c.html(page("View as", `<section class="card narrow">
-<h1>Open ${esc(b.name)}'s dashboard${f.client ? " (one client)" : ""}</h1>
-<p class="lead">This link works once and runs out in 60 seconds. It opens their dashboard as a support person who can view and, if the agency allows changes (on unless they switched it off), edit. Never their keys, billing or owner account. Their app records the sign-in and every change in their audit log.</p>
+<h1>Open ${esc(b.name)}'s dashboard${r.legacyAgency ? " (agency-wide support)" : client ? " (one client)" : ""}</h1>
+${r.legacyAgency ? "<p>This link requests the selected business as the starting view. It grants agency-wide support access.</p>" : ""}
+<p class="lead">This link works once and runs out in 60 seconds. ${client && !r.legacyAgency ? "It opens a read-only view of the selected business." : "The agency controls whether support can make changes."} Their app records the sign-in in its audit log.</p>
 <p><a class="btn p" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open their dashboard</a></p>
 <p><a href="/admin/b/${b.id}">← Back to ${esc(b.name)}</a></p>
 </section>`, sess));

@@ -179,6 +179,8 @@ describe("calling the buyer's app", () => {
     expect(await sync.viewAsLink(b.id, APP, legacy, cid)).toMatchObject({ ok: false, reason: "scope-unsupported" });
     expect(await sync.viewAsLink(b.id, APP, legacy)).toEqual({ ok: true, url });
     expect(await sync.viewAsLink(b.id, APP, fake(403, { ok: false, error: "access_off" }), cid)).toMatchObject({ ok: false, reason: "off" });
+    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url: "https://other.example/api/support/in/" + tok }), cid, true)).toMatchObject({ ok: false, reason: "error" });
+    expect(await sync.viewAsLink(b.id, APP, legacy, "junk", true)).toMatchObject({ ok: false, reason: "refused" });
     // A confirmation naming another business is refused outright.
     const other = "99999999-2222-4333-8444-555555555555";
     expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url, scopeClientId: other }), cid)).toMatchObject({ ok: false, reason: "refused" });
@@ -191,6 +193,7 @@ let server: ReturnType<typeof Bun.spawn> | null = null;
 let app: ReturnType<typeof Bun.serve> | null = null;
 const appSeen: { path: string; auth: string }[] = [];
 let appAccess = false;
+let appConfirmedClient: string | undefined;
 
 beforeAll(async () => {
   app = Bun.serve({
@@ -199,7 +202,7 @@ beforeAll(async () => {
       const path = new URL(req.url).pathname;
       appSeen.push({ path, auth: req.headers.get("authorization") || "" });
       if (path === "/api/support/ping") return Response.json({ ok: true, sharing: true, snapshot: good({ appVersion: "2026.11.9", counts: { ...good().counts, calls7d: 77 }, support: { sharing: true, access: appAccess, accessUntil: null } }) });
-      if (path === "/api/support/login-link") return appAccess ? Response.json({ ok: true, url: `http://127.0.0.1:${APP_PORT}/api/support/in/${"B".repeat(43)}`, expiresInSeconds: 60 }) : Response.json({ ok: false, error: "access_off" }, { status: 403 });
+      if (path === "/api/support/login-link") return appAccess ? Response.json({ ok: true, url: `http://127.0.0.1:${APP_PORT}/api/support/in/${"B".repeat(43)}`, expiresInSeconds: 60, scopeClientId: appConfirmedClient }) : Response.json({ ok: false, error: "access_off" }, { status: 403 });
       return new Response("no", { status: 404 });
     },
   });
@@ -299,17 +302,39 @@ describe("the admin pages", () => {
   test("older agency requires a separate agency-wide support request and rechecks opt-out", async () => {
     appAccess = true;
     const path = `/admin/b/${buyerId}/view-as`;
-    const selected = await adminPost(path, { client: "11111111-2222-4333-8444-555555555555" });
+    const client = "11111111-2222-4333-8444-555555555555";
+    const selected = await adminPost(path, { client });
     expect(selected.status).toBe(200);
     const body = await selected.text();
     expect(body).toContain("Request agency-wide support link");
     expect(body).not.toContain("/api/support/in/");
-    expect(body).not.toContain('name="client"');
+    expect(body).toContain(`name="client" value="${client}"`);
+    expect(body).toContain('name="allowLegacyAgency" value="yes"');
+    const confirm = { client, allowLegacyAgency: "yes" };
+    expect((await adminPost(path, { ...confirm, t: "invalid" })).status).toBe(403);
     appAccess = false;
-    expect((await adminPost(path)).headers.get("location")).toContain("m=view-off");
+    expect((await adminPost(path, confirm)).headers.get("location")).toContain("m=view-off");
     appAccess = true;
-    expect(await (await adminPost(path)).text()).toContain("/api/support/in/");
-    expect(sync.supportLog(buyerId, 3).map(l => l.note)).toEqual(["link issued", "refused: off", "refused: scope-unsupported"]);
+    const link = `http://127.0.0.1:${APP_PORT}/api/support/in/${"B".repeat(43)}`;
+    const legacy = await (await adminPost(path, confirm)).text();
+    expect(legacy).toContain(`href="${link}?c=${client}"`);
+    expect(legacy).toContain("(agency-wide support)");
+    expect(legacy).not.toContain("(one client)");
+    expect(legacy).toContain("works once and runs out in 60 seconds");
+    expect(sync.supportLog(buyerId, 3).map(l => l.note)).toEqual(["agency-wide link issued for selected business", "refused: off", "refused: scope-unsupported"]);
+
+    // If the agency upgrades between the warning and confirmation, use the scoped result.
+    try {
+      appConfirmedClient = client;
+      const scoped = await (await adminPost(path, confirm)).text();
+      expect(scoped).toContain(`href="${link}"`);
+      expect(scoped).toContain("(one client)");
+      expect(scoped).not.toContain("(agency-wide support)");
+      appConfirmedClient = "99999999-2222-4333-8444-555555555555";
+      expect((await adminPost(path, confirm)).headers.get("location")).toContain("m=view-refused");
+    } finally {
+      appConfirmedClient = undefined;
+    }
   });
 
   test("deleting a buyer deletes what we held from their app", async () => {

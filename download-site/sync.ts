@@ -259,11 +259,11 @@ export async function syncNow(buyerId: number, appUrl: string, doFetch: typeof f
 }
 
 /** "View as": a one-time sign-in link (the app makes it valid for 60 seconds, once). The app refuses while Support access is off. */
-export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeof fetch = fetch, clientId = ""): Promise<Outcome<{ url: string }>> {
+export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeof fetch = fetch, clientId = "", allowLegacyAgency = false): Promise<Outcome<{ url: string; legacyAgency?: true }>> {
   const base = appBase(appUrl);
   const tok = callToken(buyerId);
   if (!base || !tok) return { ok: false, reason: "no-app", message: "We don't have this app's address, or it was installed before syncing existed." };
-  if (clientId && !/^[a-f0-9-]{36}$/.test(clientId)) return { ok: false, reason: "refused", message: "Choose a valid business." };
+  if (clientId && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(clientId)) return { ok: false, reason: "refused", message: "Choose a valid business." };
   const r = await callApp(base, "/api/support/login-link", tok, doFetch, clientId ? { scopeClientId: clientId } : {});
   if (!r) return { ok: false, reason: "unreachable", message: "The app didn't answer. It may be down, restarting or asleep." };
   if (r.status === 403 && r.json?.error === "access_off") return { ok: false, reason: "off", message: "The buyer has switched Support access off." };
@@ -279,7 +279,12 @@ export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeo
   if (r.json?.scopeClientId === clientId) return { ok: true, url: link };
   // A confirmation for anything else is never followed.
   if (r.json?.scopeClientId !== undefined) return { ok: false, reason: "refused", message: "The app gave a link for a different business, so we didn't open it." };
-  // Older apps do not provide a server-enforced client-only grant. Never return their agency-level link.
+  // Older apps use c only to choose the landing page for an agency-level grant.
+  if (allowLegacyAgency) {
+    const landing = new URL(link);
+    landing.searchParams.set("c", clientId);
+    return { ok: true, url: landing.href, legacyAgency: true };
+  }
   return { ok: false, reason: "scope-unsupported", message: "This agency does not yet support client-only access links." };
 }
 

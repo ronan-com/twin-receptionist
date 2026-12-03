@@ -14,7 +14,9 @@ RUN bun install --frozen-lockfile --production
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY src ./src
-RUN mkdir -p data && chown -R bun:bun data
+# Archives created under umask 077 can contain root-only source files.
+# Keep application code root-owned while allowing the service user to read it.
+RUN chmod -R a+rX server src dist && chmod a+r package.json && mkdir -p data && chown bun:bun data
 USER bun
 EXPOSE 8791
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD bun -e "fetch('http://127.0.0.1:8791/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

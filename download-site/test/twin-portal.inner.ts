@@ -41,10 +41,10 @@ test("the route accepts a verified one-use claim, not an untrusted buyer identit
   const original = globalThis.fetch;
   const owner = fixture();
   let calls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = Object.assign(async () => {
     calls++;
     return calls === 1 ? Response.json(owner) : Response.json({}, { status: 409 });
-  }) as typeof fetch;
+  }, { preconnect: original.preconnect });
   const request = (body: object) => new Request("https://setup.example.test/api/twin/provision", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });

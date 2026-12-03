@@ -29,6 +29,9 @@ async function withServer(extra: Record<string, string>, fn: (s: { call: (m: str
     TELNYX_API_KEY: "",
     VAPI_API_KEY: "",
     VAPI_PUBLIC_KEY: "",
+    // Other test modules may seed Twilio in the parent process. First-run starts disconnected.
+    TWILIO_ACCOUNT_SID: "",
+    TWILIO_AUTH_TOKEN: "",
     VOICE_PROVIDER: "",
     OWN_PHONE_ACCOUNT: "",
     PUBLIC_URL: "",

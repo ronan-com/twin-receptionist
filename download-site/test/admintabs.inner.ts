@@ -48,10 +48,11 @@ if (process.env.UNIFIED_LAUNCH_PLANNING === "1") {
     expect(form).toContain("https://tabs.up.railway.app");
     expect((await post(`/admin/b/${A.id}/launch-plan`, { launchWebsite: "http://example.com/" })).status).toBe(400);
     const saved = await post(`/admin/b/${A.id}/launch-plan`, {
-      launchDomain: "agency.example.com", launchWebsite: "https://example.com/agency", launchWebsiteState: "published",
+      launchBrand: "Example Brand", launchDomain: "agency.example.com", launchWebsite: "https://example.com/agency", launchWebsiteState: "published",
     });
     expect(saved.status).toBe(303);
     const after = await (await get(`/admin/b/${A.id}`)).text();
+    expect(after).toContain('value="Example Brand"');
     expect(after).toContain('value="agency.example.com"');
     expect(after).toContain('value="https://example.com/agency"');
     expect(after).toContain("https://tabs.up.railway.app");

@@ -10,6 +10,7 @@
 // Tokens are stored as hashes; the buyer's app holds the only copy.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ANY_MOCK, CONFIG, db, now, sha256 } from "./lib";
+import { launchPlanningEnabled } from "./launch-fields";
 import { siteKey } from "./store";
 
 // ---------------- the whitelist ----------------
@@ -239,7 +240,7 @@ async function callApp(base: string, path: string, token: string, doFetch: typeo
   } catch { return null; }
 }
 
-export type Outcome<T = {}> = ({ ok: true } & T) | { ok: false; reason: "no-app" | "unreachable" | "off" | "refused" | "error"; message: string };
+export type Outcome<T = {}> = ({ ok: true } & T) | { ok: false; reason: "no-app" | "unreachable" | "off" | "refused" | "scope-unsupported" | "error"; message: string };
 
 /** "Sync now": ask the app for its snapshot right away. The app answers with it (or says sharing is off). */
 export async function syncNow(buyerId: number, appUrl: string, doFetch: typeof fetch = fetch): Promise<Outcome<{ snapshot: Stored }>> {
@@ -273,10 +274,13 @@ export async function viewAsLink(buyerId: number, appUrl: string, doFetch: typeo
     if (r.status === 200 && link) return { ok: false, reason: "error", message: "The app gave a link to a different address, so we didn't open it." };
     return { ok: false, reason: "error", message: `The app answered ${r.status}.` };
   }
-  // The agency must confirm that the grant itself is bound to this client.
-  // An older deployment can still issue an agency-level link, but not a client-only one.
-  if (clientId && r.json?.scopeClientId !== clientId) return { ok: false, reason: "refused", message: "This agency does not yet support client-only access links." };
-  return { ok: true, url: link };
+  if (!clientId) return { ok: true, url: link };
+  // A current app confirms the grant itself is bound to this business.
+  if (r.json?.scopeClientId === clientId) return { ok: true, url: link };
+  // A confirmation for anything else is never followed.
+  if (r.json?.scopeClientId !== undefined) return { ok: false, reason: "refused", message: "The app gave a link for a different business, so we didn't open it." };
+  // Older apps do not provide a server-enforced client-only grant. Never return their agency-level link.
+  return { ok: false, reason: "scope-unsupported", message: "This agency does not yet support client-only access links." };
 }
 
 /** "Choose a business": the agency's businesses (id and name only), only while Support access is on. Shown, never stored. */
@@ -350,7 +354,12 @@ export async function ownerResetLink(buyerId: number, appUrl: string, doFetch: t
 
 // ---------------- what we did (our side of the audit trail) ----------------
 export function logSupport(buyerId: number, adminEmail: string, action: string, note = "") {
-  db().query("INSERT INTO support_log (buyer_id, admin_email, action, note, at) VALUES (?, ?, ?, ?, ?)").run(buyerId, adminEmail, action, note.slice(0, 300), now());
+  try {
+    db().query("INSERT INTO support_log (buyer_id, admin_email, action, note, at) VALUES (?, ?, ?, ?, ?)").run(buyerId, adminEmail, action, note.slice(0, 300), now());
+  } catch (error) {
+    if (!launchPlanningEnabled()) throw error;
+    console.error("[admin] Could not record support activity");
+  }
 }
 export const supportLog = (buyerId: number, n = 10) =>
   db().query("SELECT admin_email, action, note, at FROM support_log WHERE buyer_id = ? ORDER BY id DESC LIMIT ?").all(buyerId, n) as { admin_email: string; action: string; note: string; at: string }[];

@@ -1,5 +1,6 @@
 // The "Set up for them" panel on /admin/b/<id> and its routes (POST /admin/b/<id>/assist/<what>, GET /admin/b/<id>/status).
 // All the work is in assist.ts; this file is forms, the result page and the audit list. admin-web.ts hands us its page helpers.
+import { BRAND_MAX, launchPlanningEnabled, launchRecord } from "./launch-planning";
 import { now, type Buyer } from "./lib";
 import { esc } from "./pages";
 import { allow, appUrlOf, hostOf } from "./setup";
@@ -31,7 +32,7 @@ export const ACTIVE_PHASES = ["creating", "deploying", "domain"];
 export const isInstalling = (s: SetupData) => ACTIVE_PHASES.includes(s.phase);
 
 const pass = (name: string, label: string, saved?: string | null, ph = "") => `<label class="f" for="a-${name}">${label}</label><input id="a-${name}" name="${name}" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="${saved ? `Saved (${esc(saved)}). Paste a new one to replace it.` : esc(ph)}">`;
-const text = (name: string, label: string, val = "", ph = "", extra = "") => `<label class="f" for="a-${name}">${label}</label><input id="a-${name}" name="${name}" maxlength="300" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" ${extra}>`;
+const text = (name: string, label: string, val = "", ph = "", extra = "", max = 300) => `<label class="f" for="a-${name}">${label}</label><input id="a-${name}" name="${name}" maxlength="${max}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" ${extra}>`;
 
 export function assistPanel(h: Helpers, sid: string, b: Buyer, s: SetupData): string {
   const flash = takeFlash(sid, b.id);
@@ -42,11 +43,13 @@ export function assistPanel(h: Helpers, sid: string, b: Buyer, s: SetupData): st
   const by = (r: (typeof rows)[number]) => r.done ? `<span class="pill ${r.by === "you" ? "live" : "in-setup"}">${r.by === "you" ? "Done by you" : "Done by buyer"}</span>` : r.skipped ? `<span class="pill">Skipped</span>` : `<span class="pill not-started">${r.optional ? "Not added" : "To do"}</span>`;
   const table = `<table class="records steps"><thead><tr><th>Step</th><th>Status</th><th>What's set</th><th>When</th></tr></thead><tbody>${rows.map((r) => `<tr><td data-l="Step"><b>${esc(r.title)}</b>${r.optional ? ` <span class="hint">optional</span>` : ""}</td><td data-l="Status">${by(r)}</td><td data-l="What's set">${esc(r.detail)}</td><td data-l="When">${r.at ? `${esc(h.when(r.at))} · ${esc(r.who || "")}` : ""}</td></tr>`).join("")}${s.assist?.steps?.openrouter ? `<tr><td data-l="Step"><b>AI help (OpenRouter)</b> <span class="hint">optional</span></td><td data-l="Status"><span class="pill live">Done by you</span></td><td data-l="What's set">${esc(secretHint(b.id, "openrouter_key") || "key saved")}</td><td data-l="When">${esc(h.when(s.assist.steps.openrouter.at))} · ${esc(s.assist.steps.openrouter.by)}</td></tr>` : ""}</tbody></table>`;
 
+  const plan = launchPlanningEnabled() && !b.demo && !b.revoked_at ? launchRecord(b.id).plan : null;
   const brand = s.brand;
+  const productName = brand?.productName || plan?.brand || s.prefill?.agencyName || "";
   const bcols = brand?.colours?.length ? brand.colours : brand?.colour ? [brand.colour] : [];
   const btheme = brand?.theme || "light";
   const brandForm = form("brand", `<div class="two"><div>${text("ownerName", "Owner name", brand?.ownerName || s.prefill?.ownerName || "", "e.g. Dana Smith")}</div><div>${text("ownerEmail", "Owner email", brand?.ownerEmail || s.prefill?.ownerEmail || b.email, "", 'type="email" required')}</div></div>
-  <div class="two"><div>${text("productName", "Agency name", brand?.productName || s.prefill?.agencyName || "", "e.g. Acme AI", "required")}</div></div>
+  <div class="two"><div>${text("productName", "Agency name", plan ? productName.slice(0, BRAND_MAX) : productName, "e.g. Acme AI", "required", plan ? BRAND_MAX : 300)}</div></div>
   <label class="f" for="logoFile">Logo (optional)</label><input id="logoFile" type="file" accept="image/png,image/jpeg,image/webp">
   <input type="hidden" id="logo" name="logo" value="${esc(brand?.logo || "")}"><input type="hidden" id="removeLogo" name="removeLogo" value="">
   <p class="hint" id="logoNote">${brand?.logo ? "Logo added. Choose another file to replace it." : "A PNG or JPG works best. It's shrunk in your browser."}</p>
@@ -71,15 +74,15 @@ export function assistPanel(h: Helpers, sid: string, b: Buyer, s: SetupData): st
   const d = s.domain;
   const zones = s.assist?.cfZones || [];
   const zoneInput = zones.length
-    ? `<label class="f" for="a-domain-cf">Their domain</label><select id="a-domain-cf" name="domain">${zones.map((z) => `<option value="${esc(z)}"${z === d?.zone ? " selected" : ""}>${esc(z)}</option>`).join("")}</select>`
-    : text("domain", "Their domain", d?.zone || "", "theirbusiness.com.au");
+    ? `<label class="f" for="a-domain-cf">Their domain</label><select id="a-domain-cf" name="domain">${zones.map((z) => `<option value="${esc(z)}"${z === (d?.zone || plan?.domain) ? " selected" : ""}>${esc(z)}</option>`).join("")}</select>`
+    : text("domain", "Their domain", d?.zone || plan?.domain || "", "theirbusiness.com.au");
   const keep = `<label class="opt inline"><input type="checkbox" name="keep" value="1"${s.assist?.keepDns ? " checked" : ""}> <b>Keep the DNS login for later changes</b> <span class="hint">Otherwise it's deleted when the install finishes, like every other key.</span></label>`;
   const replace = `<label class="opt inline"><input type="checkbox" name="replace" value="1"${d?.replace || d?.cf?.replace ? " checked" : ""}> <b>Replace what's at app.&lt;domain&gt;</b> <span class="hint">Only if something already points there.</span></label>`;
   const dnsForms = `<p class="hint">Pick how their DNS is handled. The email records go in now; the agency's own address (CNAME + verify TXT) goes in during the install.</p>
   ${form("cf-check", `<h4>Cloudflare</h4>${pass("token", "Cloudflare API token", secretHint(b.id, "cf_token"), "Zone: Read + DNS: Edit")}<p class="hint"><a href="${esc(cloudflareTokenLink())}" target="_blank" rel="noopener noreferrer">Open Cloudflare with the token already filled in</a>, then paste it here and press Check to see their domains.</p>${zones.length ? `<p class="hint">This token sees: ${esc(zones.join(", "))}</p>` : ""}`, "Check token", "btn o")}
   ${form("domain", `<input type="hidden" name="provider" value="cloudflare">${zoneInput}${pass("token", "Cloudflare token (leave empty to use the one checked above)", secretHint(b.id, "cf_token"))}${replace}${keep}`, "Write the records with Cloudflare")}
-  ${form("domain", `<h4>GoDaddy</h4><input type="hidden" name="provider" value="godaddy">${text("domain", "Their domain", d?.mode === "godaddy" ? d.zone : "", "theirbusiness.com.au")}<div class="two"><div>${pass("gdKey", "GoDaddy API key", secretHint(b.id, "godaddy_key"), "From developer.godaddy.com/keys (Production)")}</div><div>${pass("gdSecret", "GoDaddy API secret", secretHint(b.id, "godaddy_secret"))}</div></div>${replace}${keep}`, "Write the records with GoDaddy")}
-  ${form("domain", `<h4>Someone adds the records</h4><input type="hidden" name="provider" value="manual">${text("domain", "Their domain", d?.mode === "manual" ? d.zone : "", "theirbusiness.com.au")}<p class="hint">We list every record with a copy button and a Check DNS button below.</p>`, "Use their domain, show the records", "btn o")}`;
+  ${form("domain", `<h4>GoDaddy</h4><input type="hidden" name="provider" value="godaddy">${text("domain", "Their domain", d?.mode === "godaddy" ? d.zone : plan?.domain || "", "theirbusiness.com.au")}<div class="two"><div>${pass("gdKey", "GoDaddy API key", secretHint(b.id, "godaddy_key"), "From developer.godaddy.com/keys (Production)")}</div><div>${pass("gdSecret", "GoDaddy API secret", secretHint(b.id, "godaddy_secret"))}</div></div>${replace}${keep}`, "Write the records with GoDaddy")}
+  ${form("domain", `<h4>Someone adds the records</h4><input type="hidden" name="provider" value="manual">${text("domain", "Their domain", d?.mode === "manual" ? d.zone : plan?.domain || "", "theirbusiness.com.au")}<p class="hint">We list every record with a copy button and a Check DNS button below.</p>`, "Use their domain, show the records", "btn o")}`;
   const recs = dnsRows(s);
   const mine = hostOfBuyer(b.id);
   const hostRows = mine ? [{ r: { ...hostRecord(mine.host), ok: !!mine.dns_ok_at }, group: "Their setup link" }] : [];
@@ -158,10 +161,12 @@ ${flash ? h.notice(flash.kind || (flash.ok ? "ok" : "err"), esc(flash.message)).
   const what = st.kind === "dashboard"
     ? `<p class="lead"><b>Send their dashboard login.</b> Their agency is live, so they get their owner login: a one-time set-your-password link, or (if no owner account exists yet) their dashboard's first-account page, which only <b>${esc(st.to)}</b> can sign up on.</p>
 ${st.link ? `<label class="f">Their dashboard</label><div class="linkrow"><code id="invite-link">${esc(st.link)}</code>${h.copyBtn(st.link)}</div>` : ""}`
+    : st.kind === "portal"
+    ? `<p class="lead">Invite the buyer to sign in with their email, see launch progress and continue setup.</p><label class="f">Buyer portal invitation</label><div class="linkrow"><code id="invite-link">${esc(st.link)}</code>${h.copyBtn(st.link)}</div>`
     : `<p class="lead"><b>Send their setup link.</b> Their install isn't finished, so they get their private setup link and carry on from there.</p>
 <div class="summary"><div><span>Done by us</span><b>${esc(st.done.join(", ") || "Nothing yet")}</b></div><div><span>Left for them</span><b>${esc(st.left.join(", ") || "Nothing: the install is running")}</b></div></div>
 <label class="f">Their setup link</label><div class="linkrow"><code id="invite-link">${esc(st.link)}</code>${h.copyBtn(st.link)}</div>`;
-  const preview = st.kind === "setup" ? `<p><a class="btn o" href="/admin/b/${b.id}/email">Preview the email</a></p>` : "";
+  const preview = st.kind !== "dashboard" ? `<p><a class="btn o" href="/admin/b/${b.id}/email">Preview the email</a></p>` : "";
   const mark = `<form method="post" action="/admin/b/${b.id}/assist/mark-invited" class="sf">${h.hiddenT(sid)}<button class="btn o" type="submit">I've sent it myself: mark as invited</button></form>`;
   const send = mailConfigured()
     ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">${h.hiddenT(sid)}<div class="nav"><span></span><div class="right"><button class="btn p" type="submit" data-confirm="${esc(`Email ${st.to} now?`)}">Send invite email to ${esc(st.to)}</button></div></div></form>`
@@ -177,12 +182,23 @@ export function statusJson(b: Buyer, from: number) {
   return { rev: statusRev({ b, s }), phase: s.phase, step: s.step, log: log.text.slice(-60000), next: log.next };
 }
 
-export interface RouteCtx { sid: string; email: string; h: Helpers; redirect: (to: string) => Response; html: (body: string, status?: number) => Response; json: (o: unknown, status?: number) => Response }
+export interface RouteCtx { result: {action: string; ok: boolean}; sid: string; email: string; h: Helpers; redirect: (to: string) => Response; html: (body: string, status?: number) => Response; json: (o: unknown, status?: number) => Response }
 const bool = (v: string | undefined) => v === "1";
+
+const assistOperations = new Set(["brand", "railway", "phones", "phones-vapi", "email", "email-smtp",
+  "calendars", "vapi", "twilio", "openrouter", "cf-check", "domain", "dns-drop", "host", "host-drop",
+  "install", "check-dns-now", "check-dns", "mark-invited", "invite", "owner-login"]);
+
+// Only handler-defined operation names may appear in operator history.
+export const assistAction = (what: string) => assistOperations.has(what) ? `Setup / ${what}` : "";
 
 /** POST /admin/b/<id>/assist/<what>. */
 export async function assistRoute(what: string, b: Buyer, f: Record<string, string>, c: RouteCtx): Promise<Response> {
-  const back = (out: Out) => { setFlash(c.sid, b.id, out); return c.redirect(`/admin/b/${b.id}?tab=setup#assist`); };
+  const back = (out: Out) => {
+    c.result.ok = out.ok;
+    setFlash(c.sid, b.id, out);
+    return c.redirect(`/admin/b/${b.id}?tab=setup#assist`);
+  };
   const wait = allow(`assist:${c.email}`, 240, 60 * 60_000);
   if (wait) return back({ ok: false, message: `Too many changes just now. Wait ${Math.ceil(wait / 60)} minutes.`, kind: "err" });
   switch (what) {
@@ -217,16 +233,23 @@ export async function assistRoute(what: string, b: Buyer, f: Record<string, stri
       // The page's polling script: JSON in, JSON out.
       if (allow(`assist-dns:${b.id}`, 30, 5 * 60_000)) return c.json({ error: "slow down" }, 429);
       const r = await checkDns(b);
+      c.result.ok = true;
       return c.json({ rows: r.rows, all: r.all, host: r.host?.ok ?? null, live: r.live ?? null });
     }
-    case "mark-invited": { setFlash(c.sid, -b.id, markInvitedByHand(b, c.email)); return c.redirect(`/admin/b/${b.id}?tab=setup#invite`); }
+    case "mark-invited": {
+      const out = markInvitedByHand(b, c.email);
+      c.result.ok = out.ok;
+      setFlash(c.sid, -b.id, out);
+      return c.redirect(`/admin/b/${b.id}?tab=setup#invite`);
+    }
     case "invite": {
       const r = await sendInvite(b, c.email);
       if (!r.ok) { setFlash(c.sid, -b.id, { ok: false, message: r.message, kind: "err" }); return c.redirect(`/admin/b/${b.id}?tab=setup#invite`); }
-      if (r.mailed) { setFlash(c.sid, -b.id, { ok: true, message: `Invite emailed to ${r.to}: ${r.kind === "dashboard" ? "their dashboard login" : "their setup link"}.`, kind: "ok" }); return c.redirect(`/admin/b/${b.id}?tab=setup#invite`); }
+      c.result.ok = !!r.mailed;
+      if (r.mailed) { setFlash(c.sid, -b.id, { ok: true, message: `Invite emailed to ${r.to}: ${r.kind === "dashboard" ? "their dashboard login" : r.kind === "portal" ? "their buyer portal invitation" : "their setup link"}.`, kind: "ok" }); return c.redirect(`/admin/b/${b.id}?tab=setup#invite`); }
       return c.html(c.h.page("Invite", `<section class="card narrow"><h1>${esc(b.name)}: invite</h1>
 ${c.h.notice("err", esc(r.mailError || "The email didn't send."))}
-<p class="lead">${r.kind === "dashboard" ? `Their ${r.loginKind === "reset" ? `one-time login link (works once, runs out in ${r.minutes} minutes)` : "dashboard's first-account page"}` : "Their private setup link"}, to send to <b>${esc(r.to)}</b>:</p>
+<p class="lead">${r.kind === "dashboard" ? `Their ${r.loginKind === "reset" ? `one-time login link (works once, runs out in ${r.minutes} minutes)` : "dashboard's first-account page"}` : r.kind === "portal" ? "Their buyer portal invitation" : "Their private setup link"}, to send to <b>${esc(r.to)}</b>:</p>
 <div class="linkrow"><code id="invite-link">${esc(r.link)}</code>${c.h.copyBtn(r.link)}</div>
 <form method="post" action="/admin/b/${b.id}/assist/mark-invited" class="sf">${c.h.hiddenT(c.sid)}<button class="btn o" type="submit">I've sent it myself: mark as invited</button></form>
 <p><a href="/admin/b/${b.id}?tab=setup#invite">← Back to ${esc(b.name)}</a></p></section>`, { sid: c.sid, email: c.email }));
@@ -234,6 +257,7 @@ ${c.h.notice("err", esc(r.mailError || "The email didn't send."))}
     case "owner-login": {
       const r = await ownerLogin(b, c.email, bool(f.email));
       if (!r.ok) return back({ ok: false, message: r.message, kind: "err" });
+      c.result.ok = !bool(f.email) || !!r.mailed;
       const lead = r.kind === "reset"
         ? `This link lets <b>${esc(r.to)}</b> choose their password and sign in as the owner. It works once and runs out in ${r.minutes} minutes.`
         : `No owner account exists yet, so this is their first-account page. <b>${esc(r.to)}</b> signs up there (only that address can) and picks a password.`;

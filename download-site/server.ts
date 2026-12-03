@@ -26,6 +26,10 @@ import { noteStepError } from "./wizhelp";
 import { statusRev, wizardPage } from "./wizard";
 import { dashboardPreview } from "./dashboard-preview";
 import { adminRoute } from "./admin-web";
+import { sageBuyerPortalEnabled } from "./buyer-portal-eligibility";
+import { readBody } from "./form-body";
+import { launchPreviewRoute } from "./launch-preview";
+import { buyerPortalRoute } from "./buyer-portal";
 import { twinProvision } from "./twin-portal";
 import { inactivePage, startRoute } from "./genericlink";
 import { ticketsApi } from "./tickets";
@@ -66,7 +70,7 @@ const ASSETS: Record<string, { body: Uint8Array; type: string }> = {
 for (const w of [400, 500, 600, 700]) ASSETS[`/fonts/inter-latin-${w}-normal.woff2`] = { body: readFileSync(join(import.meta.dir, `public/fonts/inter-latin-${w}-normal.woff2`)), type: "font/woff2" };
 
 const SECURITY_HEADERS: Record<string, string> = {
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   // Setup links carry the code: never send it to other sites. (Not "no-referrer": that makes
@@ -146,11 +150,10 @@ function sameOrigin(req: Request): boolean {
   return true;
 }
 
-async function readForm(req: Request): Promise<Record<string, string> | null> {
+async function readForm(req: Request, maxBytes = (DEMO ? 400 : 48) * 1024): Promise<Record<string, string> | null> {
   if (!(req.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return {};
-  if (Number(req.headers.get("content-length") || 0) > (DEMO ? 400 : 48) * 1024) return null;
-  const text = await req.text();
-  if (text.length > (DEMO ? 400 : 48) * 1024) return null;
+  const text = await readBody(req, "application/x-www-form-urlencoded", maxBytes);
+  if (text === null) return null;
   const out: Record<string, string> = {};
   for (const [k, v] of new URLSearchParams(text)) if (!(k in out)) out[k] = v;
   return out;
@@ -206,6 +209,13 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
   const ip = clientIp(req, srv);
   const r0 = allow(`ip:${ip}`, CONFIG.requestsPerMinute, 60_000);
   if (r0) return tooMany(r0);
+
+  if (sageBuyerPortalEnabled() && (path === "/launch-preview" || path.startsWith("/launch-preview/"))) return launchPreviewRoute(req, path)!;
+
+  if (path === "/buyer" || path.startsWith("/buyer/")) {
+    const portal = await buyerPortalRoute(req, ip);
+    if (portal) return portal;
+  }
 
   // Twin portal: one-use owner-authorized private setup preparation.
   if (path === "/api/twin/provision") {

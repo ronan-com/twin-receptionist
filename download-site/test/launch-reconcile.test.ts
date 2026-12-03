@@ -16,7 +16,7 @@ test("only stable links account for live records; a missing or quiet agency stay
   expect(plan.notReporting).toEqual([17]);
 });
 
-test("a conflicting proposed link blocks the batch and cannot override the original link", () => {
+test("a conflicting proposed link excludes both candidates and cannot override the original link", () => {
   const plan = reconcileAgencies([{ id: 7, active: true, reports: true }, { id: 8, active: true, reports: true }], [{ id: first }], [
     { portalId: first, sageId: 7, source: "existing" },
     { portalId: first, sageId: 8, source: "reviewed" },

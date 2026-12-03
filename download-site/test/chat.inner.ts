@@ -3,16 +3,20 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 
 const dir = mkdtempSync(join(tmpdir(), "chat-test-"));
-const PORT = 47000 + Math.floor(Math.random() * 400);
-const OFF_PORT = PORT + 500; // a second site, started without the key
-const FAKE_PORT = PORT + 1000;
-const SITE = `http://127.0.0.1:${PORT}`;
-const OFF = `http://127.0.0.1:${OFF_PORT}`;
+// server.ts needs a positive PORT and its matching SITE_URL before it starts.
+const reservePort = () => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null, { status: 503 }) });
+const onPort = reservePort();
+const offPort = reservePort();
+const SITE = onPort.url.origin;
+const OFF = offPort.url.origin;
 const KEY = "sk-or-v1-fake-test-key-0123456789abcdef";
+const setupKey = Buffer.alloc(32, 9).toString("base64");
 process.env.DATA_DIR = dir;
-process.env.SETUP_SECRET_KEY = Buffer.alloc(32, 9).toString("base64");
+process.env.SETUP_SECRET_KEY = setupKey;
 process.env.SITE_URL = SITE;
 for (const k of ["MOCK_FAST", "MOCK_RAILWAY", "MOCK_CF", "MOCK_RESEND", "MOCK_TELNYX", "MOCK_OAUTH", "PREVIEW_JUMP", "OPENROUTER_API_KEY", "SETUP_CHAT_MODEL"]) delete process.env[k];
 
@@ -27,17 +31,42 @@ let fake: ReturnType<typeof Bun.serve> | null = null;
 let on: ReturnType<typeof Bun.spawn> | null = null;
 let off: ReturnType<typeof Bun.spawn> | null = null;
 
-const start = async (port: number, env: Record<string, string>) => {
-  const p = Bun.spawn(["bun", "server.ts"], { cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "ignore", env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", SITE_URL: `http://127.0.0.1:${port}`, DATA_DIR: dir, MOCK_RAILWAY: "1", ...env } });
-  for (let i = 0; i < 100; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return p; } catch {}
+async function stderrTail(stream: ReadableStream<Uint8Array>) {
+  let tail = "";
+  const lines = createInterface({ input: Readable.from(stream), crlfDelay: Infinity });
+  for await (const line of lines) {
+    const safe = chat.scrub(line.replaceAll(KEY, "[hidden]").replaceAll(setupKey, "[hidden]"));
+    tail = (tail + safe + "\n").slice(-2000);
+  }
+  return tail.trimEnd();
+}
+
+const start = async (reservation: ReturnType<typeof reservePort>, env: Record<string, string>) => {
+  const site = reservation.url.origin;
+  const port = String(reservation.port);
+  await reservation.stop(true);
+  const p = Bun.spawn([process.execPath, "--no-env-file", "server.ts"], {
+    cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "pipe",
+    env: {
+      PATH: process.env.PATH, PORT: port, HOST: "127.0.0.1", SITE_URL: site,
+      DATA_DIR: dir, SETUP_SECRET_KEY: setupKey, MOCK_RAILWAY: "1", ...env,
+    },
+  });
+  const tail = stderrTail(p.stderr).catch(() => "(stderr unavailable)");
+  const deadline = AbortSignal.timeout(10_000);
+  while (!deadline.aborted && p.exitCode === null && p.signalCode === null) {
+    try { if ((await fetch(`${site}/healthz`, { signal: deadline })).ok) return p; } catch {}
     await Bun.sleep(100);
   }
-  throw new Error("the site didn't start");
+  const timedOut = p.exitCode === null && p.signalCode === null;
+  if (timedOut) p.kill("SIGKILL");
+  const code = await p.exited;
+  const reason = timedOut ? "timed out and killed" : "child exited";
+  throw new Error(`the site didn't start on ${site} (${reason}, exit code ${code}). stderr tail:\n${(await tail) || "(empty)"}`);
 };
 beforeAll(async () => {
   fake = Bun.serve({
-    port: FAKE_PORT, hostname: "127.0.0.1",
+    port: 0, hostname: "127.0.0.1",
     async fetch(req) {
       if (new URL(req.url).pathname !== "/v1/chat/completions") return new Response("no", { status: 404 });
       seen.push({ auth: req.headers.get("authorization") || "", body: await req.json() });
@@ -45,10 +74,15 @@ beforeAll(async () => {
       return Response.json({ choices: [{ message: { role: "assistant", content: "Open **Account Settings**, then **Tokens**." } }] });
     },
   });
-  on = await start(PORT, { OPENROUTER_API_KEY: KEY, OPENROUTER_API_BASE: `http://127.0.0.1:${FAKE_PORT}/v1`, SETUP_CHAT_MODEL: "test/model-x" });
-  off = await start(OFF_PORT, {});
+  on = await start(onPort, { OPENROUTER_API_KEY: KEY, OPENROUTER_API_BASE: `${fake.url.origin}/v1`, SETUP_CHAT_MODEL: "test/model-x" });
+  off = await start(offPort, {});
 }, 40_000);
-afterAll(() => { on?.kill(); off?.kill(); fake?.stop(true); try { rmSync(dir, { recursive: true, force: true }); } catch {} });
+afterAll(async () => {
+  on?.kill();
+  off?.kill();
+  await Promise.all([on?.exited, off?.exited, onPort.stop(true), offPort.stop(true), fake?.stop(true)]);
+  try { rmSync(dir, { recursive: true, force: true }); } catch {}
+});
 
 // ---- helpers ----
 async function session(site: string, code: string) {

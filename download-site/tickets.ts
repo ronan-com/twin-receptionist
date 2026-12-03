@@ -48,13 +48,13 @@ function tables() {
     );
     CREATE INDEX IF NOT EXISTS ticket_events_buyer ON ticket_events (buyer_id, id);
   `);
-  // Older sites made the table before "source" existed: app = sent from their installed app, wizard = "I need a person" on the setup wizard.
+  // Older sites made the table before "source" existed: app = installed app, wizard = setup wizard, portal = authenticated launch support.
   addColumn(db(), "tickets", "source", "TEXT NOT NULL DEFAULT 'app'");
   made = true;
 }
 export const ticketTables = tables;
 
-export type Source = "app" | "wizard";
+export type Source = "app" | "wizard" | "portal";
 export interface Ticket { id: number; buyer_id: number; app_id: string; subject: string; status: Status; context: string; from_name: string; created_at: string; updated_at: string; source: Source }
 export interface TicketMessage { id: number; ticket_id: number; author: "agency" | "support"; author_name: string; app_msg_id: string | null; body: string; at: string; file_type: string | null; file_name: string | null; has_file: number }
 export interface TicketContext { url: string; appVersion: string; browser: string; agencyId: string; receptionistId: string; page: string }
@@ -130,8 +130,8 @@ export const ticketHooks = {
 // ---------------- storing ----------------
 export const ticketById = (id: number): Ticket | null => (tables(), db().query("SELECT * FROM tickets WHERE id = ?").get(id) as Ticket | null);
 export const touch = (id: number, status: Status) => db().query("UPDATE tickets SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
-// A setup-wizard request has no app to tell: its replies show on the wizard page instead.
-const event = (t: Ticket, messageId: number | null) => t.source === "wizard" ? undefined : db().query("INSERT INTO ticket_events (buyer_id, ticket_id, message_id, at) VALUES (?, ?, ?, ?)").run(t.buyer_id, t.id, messageId, now());
+// Only installed-app requests have an app to tell; portal/wizard replies stay in Sage.
+const event = (t: Ticket, messageId: number | null) => t.source !== "app" ? undefined : db().query("INSERT INTO ticket_events (buyer_id, ticket_id, message_id, at) VALUES (?, ?, ?, ?)").run(t.buyer_id, t.id, messageId, now());
 
 export type ReceiveResult = { status: number; body: Record<string, unknown> };
 
@@ -291,11 +291,11 @@ export function ticketsListHtml(filter: Status | "all"): string {
   rows.sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || (a.last_at < b.last_at ? 1 : -1));
   const tab = (s: Status | "all", label: string, n: number) => `<a class="tab${s === filter ? " on" : ""}" href="/admin/tickets${s === "open" ? "" : `?status=${s}`}">${label} <span class="n">${n}</span></a>`;
   return `${CSS}<section class="card">
-<p class="lead">Requests from agencies: from their own app (a reply shows up in their dashboard within a few minutes) and, marked <span class="pill in-setup">Setup</span>, from someone who asked for a person in the setup wizard (a reply shows on their setup page). New ones are at the top.</p>
+<p class="lead">Requests from agencies: their own app (replies reach its dashboard), the <span class="pill in-setup">Buyer portal</span> (replies stay in its support desk), or <span class="pill in-setup">Setup</span> (legacy setup-wizard help). New ones are at the top.</p>
 <div class="tabs">${tab("open", "Open", counts.open)}${tab("waiting", "Waiting on agency", counts.waiting)}${tab("closed", "Closed", counts.closed)}${tab("all", "All", counts.open + counts.waiting + counts.closed)}</div>
 ${rows.length ? `<div class="xscroll"><table class="records tickets"><thead><tr><th>Agency</th><th>Subject</th><th>From</th><th>Status</th><th>Age</th></tr></thead><tbody>${rows.map((r) => `<tr${isNew(r) ? ' class="newrow"' : ""}>
 <td data-l="Agency"><a href="/admin/b/${r.buyer_id}"><b>${esc(r.agency)}</b></a></td>
-<td data-l="Subject">${isNew(r) ? `<span class="pill new">New</span> ` : ""}<a href="/admin/tickets/${r.id}">${esc(r.subject)}</a>${r.source === "wizard" ? ` <span class="pill in-setup" title="Asked for a person during setup">Setup${wizardCtx(r).stepLabel ? ` · ${esc(wizardCtx(r).stepLabel!)} step` : ""}</span>${wizardCtx(r).lastError ? `<br><span class="hint bad">${esc(wizardCtx(r).lastError!.slice(0, 140))}</span>` : ""}` : ""}</td>
+<td data-l="Subject">${isNew(r) ? `<span class="pill new">New</span> ` : ""}<a href="/admin/tickets/${r.id}">${esc(r.subject)}</a>${r.source === "wizard" ? ` <span class="pill in-setup" title="Asked for a person during setup">Setup${wizardCtx(r).stepLabel ? ` · ${esc(wizardCtx(r).stepLabel!)} step` : ""}</span>${wizardCtx(r).lastError ? `<br><span class="hint bad">${esc(wizardCtx(r).lastError!.slice(0, 140))}</span>` : ""}` : r.source === "portal" ? ` <span class="pill in-setup">Buyer portal</span>` : ""}</td>
 <td data-l="From">${esc(r.from_name)}</td>
 <td data-l="Status">${pill(r.status)}</td>
 <td data-l="Age" title="${esc(when(r.created_at))} UTC">${esc(ago(r.last_at))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">${filter === "open" ? "Nothing open. Nice." : "No tickets here."}</p>`}
@@ -320,7 +320,8 @@ ${flash}
 <div class="summary">${ctxRows.filter(([, v]) => v).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
 ${buyer && wz ? `<div class="nav"><div class="right left"><a class="btn o" href="/admin/b/${buyer.id}">Agency page</a><a class="btn p" href="/admin/b/${buyer.id}?tab=setup#assist">Set up for them</a><a class="btn o" href="/admin/b/${buyer.id}/setup${wz.step ? `?step=${esc(wz.step)}` : ""}">See their step (read-only)</a></div></div>
 <p class="hint">Your reply shows on their setup page next time they load it. They asked from the setup wizard, so nothing is installed yet${wz.contactEmail ? `; you can also email them at ${esc(wz.contactEmail)}` : ""}.</p>` : ""}
-${buyer && !wz ? `<p class="hint">On their agency page: <a href="/admin/b/${buyer.id}">health, problems and recent logs</a>, and "View as" while Support access is on (it is unless they switched it off).</p>` : ""}
+${buyer && t.source === "portal" ? `<p class="hint">This request came from the buyer portal. Your reply appears in their private support desk. <a href="/admin/b/${buyer.id}">Open agency</a>.</p>` : ""}
+${buyer && t.source === "app" ? `<p class="hint">On their agency page: <a href="/admin/b/${buyer.id}">health, problems and recent logs</a>, and "View as" while Support access is on (it is unless they switched it off).</p>` : ""}
 <div class="thread">${msgs.map((m) => `<div class="msg ${m.author}"><div class="who"><b>${m.author === "support" ? `You${m.author_name ? ` (${esc(m.author_name)})` : ""}` : esc(m.author_name || t.from_name || "Agency")}</b> <span class="hint">${esc(when(m.at))} UTC</span></div>
 <div class="text">${esc(m.body)}</div>${m.has_file ? `<a href="/admin/tickets/${t.id}/file/${m.id}" target="_blank" rel="noopener noreferrer"><img class="shot" src="/admin/tickets/${t.id}/file/${m.id}" alt="Screenshot${m.file_name ? `: ${esc(m.file_name)}` : ""}"></a>` : ""}</div>`).join("")}</div>
 ${t.status === "closed" ? `<p class="hint">This ticket is closed. Replying reopens it for them.</p>` : ""}

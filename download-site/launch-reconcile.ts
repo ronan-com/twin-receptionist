@@ -1,44 +1,72 @@
-/** A dry-run planner over stable references only. This never creates, modifies, or guesses an agency. */
+/** A dry-run planner over stable references only. */
 export type AgencyRef = { id: number; active: boolean; reports: boolean };
 export type PortalRef = { id: string };
 export type AgencyLink = { portalId: string; sageId: number; source: "existing" | "reviewed" };
+export const twinIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+type Issue = { reason: string; portalId?: string; sageId?: number };
 
 export function reconcileAgencies(sage: AgencyRef[], portal: PortalRef[], links: AgencyLink[]) {
-  const duplicateSage = duplicates(sage.map(a => a.id));
-  const duplicatePortal = duplicates(portal.map(p => p.id));
-  const problems = [
-    ...(duplicateSage ? ["duplicate agency ID in Sage snapshot"] : []),
-    ...(duplicatePortal ? ["duplicate buyer ID in Twin snapshot"] : []),
-  ];
-  if (sage.some(a => !Number.isSafeInteger(a.id) || a.id <= 0)) problems.push("invalid agency ID in Sage snapshot");
-  if (portal.some(p => typeof p.id !== "string" || !uuid.test(p.id))) problems.push("invalid buyer ID in Twin snapshot");
-  const byAgency = new Map(sage.map(s => [s.id, s]));
-  const byBuyer = new Map(portal.map(p => [p.id, p]));
-  const candidates = new Map<string, AgencyLink>();
-  const used = new Map<number, string>();
-  for (const l of links) {
-    if (l.source !== "existing" && l.source !== "reviewed") {
-      problems.push("unverified agency link"); continue;
-    }
-    const agency = byAgency.get(l.sageId);
-    if (!byBuyer.has(l.portalId) || !agency?.active) {
-      problems.push("agency link references a missing or inactive record"); continue;
-    }
-    const otherBuyer = used.get(l.sageId);
-    const otherAgency = candidates.get(l.portalId);
-    if ((otherBuyer && otherBuyer !== l.portalId) || (otherAgency && otherAgency.sageId !== l.sageId)) {
-      problems.push("conflicting stable IDs"); continue;
-    }
-    if (!otherAgency || l.source === "existing") candidates.set(l.portalId, l);
-    used.set(l.sageId, l.portalId);
+  const issues: Issue[] = [];
+  const blockedTwin = new Set<string>();
+  const blockedSage = new Set<number>();
+  const reasons = new Set<string>();
+  function problem(reason: string, portalId?: string, sageId?: number) {
+    const key = JSON.stringify([reason, portalId, sageId]);
+    if (!reasons.has(key)) issues.push({ reason, portalId, sageId });
+    reasons.add(key);
+    if (portalId !== undefined) blockedTwin.add(portalId);
+    if (sageId !== undefined) blockedSage.add(sageId);
   }
-  const matches = problems.length ? [] : [...candidates.values()];
-  const matchedSage = new Set(matches.map(m => m.sageId));
-  const matchedTwin = new Set(matches.map(m => m.portalId));
-  const unmatchedSage = sage.filter(a => a.active && !matchedSage.has(a.id)).map(a => a.id);
-  const unmatchedTwin = portal.filter(p => !matchedTwin.has(p.id)).map(p => p.id);
+
+  const agencies = new Map<number, AgencyRef>();
+  const buyers = new Set<string>();
+  for (const agency of sage) {
+    if (!Number.isSafeInteger(agency.id) || agency.id <= 0) problem("invalid agency ID in Sage snapshot", undefined, agency.id);
+    if (agencies.has(agency.id)) problem("duplicate agency ID in Sage snapshot", undefined, agency.id);
+    agencies.set(agency.id, agency);
+  }
+  for (const buyer of portal) {
+    const id = typeof buyer.id === "string" ? buyer.id.toLowerCase() : "";
+    if (!twinIdPattern.test(id)) problem("invalid buyer ID in Twin snapshot", id);
+    if (buyers.has(id)) problem("duplicate buyer ID in Twin snapshot", id);
+    buyers.add(id);
+  }
+
+  const duplicateAgencies = new Set(blockedSage);
+  const duplicateBuyers = new Set(blockedTwin);
+  // Inspect both ends of EVERY edge, including edges to missing, revoked or demo records.
+  // An inactive edge still reserves its Twin ID and cannot be replaced by a reviewed edge.
+  const byTwin = new Map<string, AgencyLink>();
+  const bySage = new Map<number, string>();
+  const normalized = links.map(l => {
+    // SQLite permits NULL in some older TEXT PRIMARY KEY tables. Report the Sage ID
+    // without echoing malformed legacy data into a reconciliation report.
+    const valid = typeof l.portalId === "string" && twinIdPattern.test(l.portalId);
+    if (!valid) problem("invalid Twin ID on agency link", undefined, l.sageId);
+    return { ...l, portalId: valid ? l.portalId.toLowerCase() : "" };
+  });
+  for (const link of normalized) {
+    const { portalId, sageId } = link;
+    if (duplicateAgencies.has(sageId) || duplicateBuyers.has(portalId)) problem("ambiguous snapshot record", portalId, sageId);
+    if (link.source !== "existing" && link.source !== "reviewed") problem("unverified agency link", portalId, sageId);
+    if (!buyers.has(portalId) || !agencies.get(sageId)?.active) problem("agency link references a missing or inactive record", portalId, sageId);
+    const previous = byTwin.get(portalId);
+    const other = bySage.get(sageId);
+    if (previous && previous.sageId !== sageId) {
+      problem("conflicting stable IDs", portalId, previous.sageId);
+      problem("conflicting stable IDs", portalId, sageId);
+    }
+    if (other !== undefined && other !== portalId) {
+      problem("conflicting stable IDs", other, sageId);
+      problem("conflicting stable IDs", portalId, sageId);
+    }
+    if (!previous || link.source === "existing") byTwin.set(portalId, link);
+    bySage.set(sageId, portalId);
+  }
+  const matches = [...byTwin.values()].filter(l => !blockedTwin.has(l.portalId) && !blockedSage.has(l.sageId));
+  const unmatchedSage = sage.filter(a => a.active && !bySage.has(a.id) && !blockedSage.has(a.id)).map(a => a.id);
+  const unmatchedTwin = [...buyers].filter(id => !byTwin.has(id) && !blockedTwin.has(id));
   const notReporting = sage.filter(a => a.active && !a.reports).map(a => a.id);
-  return { matches, unmatchedSage, unmatchedTwin, notReporting, problems, ready: !problems.length && !unmatchedSage.length && !unmatchedTwin.length && !notReporting.length };
+  return { matches, unmatchedSage, unmatchedTwin, notReporting, issues, problems: [...new Set(issues.map(i => i.reason))],
+    ready: !issues.length && !unmatchedSage.length && !unmatchedTwin.length && !notReporting.length };
 }
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-function duplicates<T>(items: T[]) { return new Set(items).size !== items.length; }

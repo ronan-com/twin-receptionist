@@ -174,7 +174,14 @@ describe("calling the buyer's app", () => {
       return Response.json({ ok: true, url, scopeClientId: cid });
     }) as typeof fetch, cid);
     expect(scoped).toEqual({ ok: true, url });
-    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url }), cid)).toMatchObject({ ok: false, reason: "refused" });
+    // Older app responses must never yield a client-only link without a confirmed server-side scope.
+    const legacy = fake(200, { ok: true, url });
+    expect(await sync.viewAsLink(b.id, APP, legacy, cid)).toMatchObject({ ok: false, reason: "scope-unsupported" });
+    expect(await sync.viewAsLink(b.id, APP, legacy)).toEqual({ ok: true, url });
+    expect(await sync.viewAsLink(b.id, APP, fake(403, { ok: false, error: "access_off" }), cid)).toMatchObject({ ok: false, reason: "off" });
+    // A confirmation naming another business is refused outright.
+    const other = "99999999-2222-4333-8444-555555555555";
+    expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url, scopeClientId: other }), cid)).toMatchObject({ ok: false, reason: "refused" });
     expect(await sync.viewAsLink(b.id, APP, fake(200, { ok: true, url }), "junk")).toMatchObject({ ok: false, reason: "refused" });
   });
 });

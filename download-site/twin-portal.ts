@@ -1,3 +1,4 @@
+import { BRAND_MAX, launchPlanningEnabled } from "./launch-fields";
 import { addBuyer, db, setupLink, type Buyer } from "./lib";
 import { updateSetup } from "./store";
 
@@ -5,6 +6,7 @@ import { updateSetup } from "./store";
 const CLAIM_URL = "https://api-v2.appdeploy.ai/app/twin-technologies-business-launch-l4ljql/api/integration/installer-claim";
 type PortalIdentity = { portalBuyerId: string; name: string; email: string; brandName: string };
 type PortalResult = { portalBuyerId: string; setupUrl: string };
+class PendingReview extends Error {}
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const emailRe = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
@@ -16,7 +18,7 @@ const valid = (v: unknown): v is PortalIdentity => {
   return typeof p.portalBuyerId === "string" && uuid.test(p.portalBuyerId) &&
     typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 100 &&
     typeof p.email === "string" && p.email.length <= 160 && emailRe.test(p.email) &&
-    typeof p.brandName === "string" && p.brandName.length <= 60;
+    typeof p.brandName === "string" && p.brandName.length <= BRAND_MAX;
 };
 
 // This uses the existing buyer and prefill functions, exactly like the admin UI.
@@ -32,14 +34,25 @@ export function createForPortalBuyer(identity: PortalIdentity): PortalResult {
   )`);
   d.exec("BEGIN IMMEDIATE");
   try {
-    const existing = d.query("SELECT b.* FROM twin_portal_setups p JOIN buyers b ON b.id = p.buyer_id WHERE p.portal_buyer_id = ?")
-      .get(identity.portalBuyerId) as Buyer | null;
+    const planning = launchPlanningEnabled();
+    const id = identity.portalBuyerId;
+    const mappings = planning
+      ? d.query(`SELECT b.* FROM twin_portal_setups p LEFT JOIN buyers b ON b.id = p.buyer_id
+          WHERE p.portal_buyer_id = ? COLLATE NOCASE LIMIT 2`).all(id) as Buyer[]
+      : d.query("SELECT b.* FROM twin_portal_setups p JOIN buyers b ON b.id = p.buyer_id WHERE p.portal_buyer_id = ?").all(id) as Buyer[];
+    const existing = mappings[0];
+    if (mappings.length > 1 || (existing && !existing.id)) throw new Error("Existing setup must be reviewed by the owner.");
     if (existing) {
       if (existing.revoked_at || existing.demo || existing.email !== identity.email.toLowerCase())
         throw new Error("Existing setup must be reviewed by the owner.");
       d.exec("COMMIT");
       return { portalBuyerId: identity.portalBuyerId, setupUrl: setupLink(existing.code) };
     }
+    // A known, unmatched inventory record may already have an unlinked Sage install.
+    // Leave it in the review queue until its stable IDs have been verified.
+    if (planning && d.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='twin_launch_buyers'").get()
+      && d.query("SELECT 1 FROM twin_launch_buyers WHERE id=? COLLATE NOCASE").get(id))
+      throw new PendingReview("This Twin buyer is waiting for operator review.");
     const name = identity.name.trim().replace(/[\r\n]/g, " ");
     const email = identity.email.toLowerCase();
     const agency = identity.brandName.trim().replace(/[\r\n]/g, " ");
@@ -94,5 +107,8 @@ export async function twinProvision(req: Request): Promise<Response> {
   catch { return json({ error: "Authorization service temporarily unavailable" }, 503); }
   if (!identity) return json({ error: "Invalid authorization" }, 403);
   try { return json(createForPortalBuyer(identity)); }
-  catch { return json({ error: "Private software setup could not be prepared" }, 409); }
+  catch (error) {
+    if (error instanceof PendingReview) return json({ code: "needs_review", error: error.message, retryable: false }, 409);
+    return json({ error: "Private software setup could not be prepared" }, 409);
+  }
 }

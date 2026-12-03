@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Account, OrgRole, TeamState } from "../src/lib/shared";
+import { buyerPortalConfig } from "./buyerPortalConfig";
 import { clientAccessOf, consoleOf } from "./answered";
 import { canUseAssistant } from "./assistant";
 import { applyInstallBrand, resolveBrand } from "./brand";
@@ -27,6 +28,7 @@ export type Ctx = {
   // `support` marks a sign-in by the setup provider's support person (Settings, "Support access").
   viewing?: { org: string; client: string | null; business: string; support?: boolean; scopedClient?: boolean; by?: string; canEdit?: boolean };
   tokenHash: string;
+  viaBuyerPortal?: boolean;
   user: { id: string; email: string; name: string; platformAdmin: boolean };
   org: { id: string; name: string } | null;
   role: OrgRole | null;
@@ -40,6 +42,11 @@ const INVITE_DAYS = 7;
 const RESET_MINUTES = 60;
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+// The '.' cannot occur in a native base64url token or its stored hex hash.
+// An older executable must miss every portal row even during an immediate rollback.
+export const buyerPortalSessionPrefix = "bp1.";
+export const sessionTokenHash = (token: string) =>
+  (token.startsWith(buyerPortalSessionPrefix) ? buyerPortalSessionPrefix : "") + hashToken(token);
 const newToken = () => randomBytes(32).toString("base64url");
 const RANK: Record<OrgRole, number> = { customer: 0, member: 1, admin: 2, owner: 3 };
 
@@ -82,7 +89,7 @@ export function appUrl(req: Request): string {
 
 // ---- Sessions ----
 
-function cookieValue(req: Request): string {
+export function cookieValue(req: Request): string {
   const found = (req.headers.get("cookie") ?? "")
     .split(";")
     .map((c) => c.trim())
@@ -94,8 +101,8 @@ function secure(req: Request): boolean {
   return req.headers.get("x-forwarded-proto") === "https" || req.url.startsWith("https:") || (process.env.PUBLIC_URL ?? "").startsWith("https:");
 }
 
-export function sessionCookie(req: Request, token: string): string {
-  return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure(req) ? "; Secure" : ""}`;
+export function sessionCookie(req: Request, token: string, seconds = SESSION_DAYS * 86400): string {
+  return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${secure(req) ? "; Secure" : ""}`;
 }
 
 export function clearCookie(req: Request): string {
@@ -126,12 +133,31 @@ export async function startSession(userId: string, orgId: string | null, opts: {
 export async function sessionFrom(req: Request): Promise<Ctx | null> {
   const token = cookieValue(req);
   if (!token || token.length > 100) return null;
-  const tokenHash = hashToken(token);
+  const tokenHash = sessionTokenHash(token);
+  const viaPortal = token.startsWith(buyerPortalSessionPrefix);
+  if (viaPortal && (!singleAgency() || !buyerPortalConfig())) return null;
   const [s] = await sql`
-    select s.org_id, s.view_org_id, s.view_client_id, s.support, s.support_scoped_client_id, u.id, u.email, u.name, u.platform_admin
+    select s.org_id, s.buyer_portal, u.support as support_user, s.view_org_id, s.view_client_id, s.support, s.support_scoped_client_id, u.id, u.email, u.name, u.platform_admin
     from sessions s join users u on u.id = s.user_id
-    where s.token_hash = ${tokenHash} and s.expires_at > now()`;
+    where s.token_hash = ${tokenHash} and s.buyer_portal = ${viaPortal} and s.expires_at > now()`;
   if (!s) return null;
+  // A portal session may never fall through to a different membership when the
+  // owner leaves, changes email or transfers this installation to someone else.
+  if (s.buyer_portal) {
+    if (s.support || s.support_user) return null;
+    const [owner] = await sql`
+      select 1 from buyer_portal_link l
+      join memberships m on m.user_id = l.user_id and m.org_id = l.org_id
+      join users u on u.id = l.user_id
+      join orgs o on o.id = l.org_id
+      join sessions s on s.token_hash = ${tokenHash} and s.user_id = l.user_id and s.org_id = l.org_id and s.expires_at > now()
+      where l.enabled and l.buyer_id is not null and l.user_id = ${s.id} and l.org_id = ${s.org_id}
+        and lower(trim(l.owner_email)) = lower(trim(u.email)) and m.role = 'owner' and not u.support
+        and not o.sandbox and o.suspended_at is null
+        and not exists (select 1 from orgs other where not other.sandbox and other.id <> o.id)
+        and not exists (select 1 from users other where other.id <> u.id and lower(trim(other.email)) = lower(trim(u.email)))`;
+    if (!owner) return null;
+  }
   // With SINGLE_AGENCY there's no platform team: the first account is the agency's owner.
   const user = { id: s.id, email: s.email, name: s.name, platformAdmin: Boolean(s.platform_admin) && !singleAgency() };
   // The setup provider's support person: the agency's console, read-only, and only while the owner has
@@ -210,8 +236,9 @@ export async function sessionFrom(req: Request): Promise<Ctx | null> {
     where m.user_id = ${user.id}
     order by (m.org_id = ${s.org_id}) desc nulls last, m.created_at
     limit 1`;
+  if (s.buyer_portal && (m?.id !== s.org_id || m?.role !== "owner")) return null;
   if (m && m.id !== s.org_id) await sql`update sessions set org_id = ${m.id} where token_hash = ${tokenHash}`;
-  return { tokenHash, user, org: m ? { id: m.id, name: m.name } : null, role: m?.role ?? null };
+  return { tokenHash, user, ...(s.buyer_portal ? { viaBuyerPortal: true } : {}), org: m ? { id: m.id, name: m.name } : null, role: m?.role ?? null };
 }
 
 export function requireRole(ctx: Ctx, needed: OrgRole): void {
@@ -260,6 +287,8 @@ export async function account(ctx: Ctx): Promise<Account> {
     home: consoleKind ? "/admin" : "/app",
     access: await clientAccessOf(ctx),
     singleAgency: singleAgency(),
+    ...(ctx.viaBuyerPortal ? { viaBuyerPortal: true } : {}),
+    ...(singleAgency() && ctx.role === "owner" && !ctx.viewing && buyerPortalConfig() ? { buyerPortalSettings: true } : {}),
     serverSettings: canChangeServerSettings(ctx),
     // The "Ask for help" Helper: this person is an agency owner or admin. (With no AI key it says so in the chat.)
     assistant: canUseAssistant(ctx),

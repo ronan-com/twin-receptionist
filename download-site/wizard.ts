@@ -2,6 +2,7 @@
 // card per step with an icon tile, a headline, one short sentence, the inputs, one primary
 // button. How-tos sit behind a collapsed "Step-by-step guide". Plain forms (they work without
 // JavaScript); /wizard.js adds copy buttons and live progress.
+import { launchPlanningEnabled, launchRecord, type LaunchPlan } from "./launch-planning";
 import { CONFIG, type Buyer, type Style } from "./lib";
 import { DEMO, demoSample, isDemo } from "./demo";
 import { esc } from "./pages";
@@ -92,7 +93,7 @@ function stepMark(s: SetupData, id: StepId): string {
   return logo ? plogo(logo, "rail") : `<span class="pl rail tile">${icon(META[id].icon)}</span>`;
 }
 
-interface Ctx { b: Buyer; s: SetupData; code: string; sid: string; view: StepId; flash?: SetupData["flash"]; /** Voice step: which provider card was opened (?opt=telnyx|vapi). */ opt?: string }
+interface Ctx { plan?: LaunchPlan; b: Buyer; s: SetupData; code: string; sid: string; view: StepId; flash?: SetupData["flash"]; /** Voice step: which provider card was opened (?opt=telnyx|vapi). */ opt?: string }
 const base = (c: Ctx) => `/setup/${esc(c.code)}`;
 const hidden = (c: Ctx) => `<input type="hidden" name="t" value="${esc(csrfToken(c.sid, c.code))}"><input type="hidden" name="v" value="${c.view}">`;
 /** The step's main form. Its primary button lives in the nav, via form="main". */
@@ -147,7 +148,7 @@ function nav(c: Ctx, right: string, opts: { back?: boolean } = {}) {
 }
 /** The buyer's brand. Before they've named it, a plain "your agency": nothing of ours shows anywhere. */
 const NEUTRAL = "your agency";
-const P = (c: Ctx) => esc(c.s.brand?.productName || NEUTRAL);
+const P = (c: Ctx) => esc(c.s.brand?.productName || c.plan?.brand || NEUTRAL);
 
 // ======================= screens =======================
 function welcome(c: Ctx) {
@@ -167,7 +168,7 @@ function brand(c: Ctx) {
   <input id="ownerName" name="ownerName" maxlength="80" required autocomplete="name" value="${val(c, "ownerName", br?.ownerName || c.s.prefill?.ownerName || "")}" placeholder="Dana Smith">
   <label class="f" for="ownerEmail">Your email</label>
   <input id="ownerEmail" name="ownerEmail" type="email" maxlength="200" required autocomplete="email" value="${val(c, "ownerEmail", br?.ownerEmail || c.s.prefill?.ownerEmail || c.b.email)}">
-  <p class="hint">Your dashboard comes ready to use. Your setup provider will add your branding separately.</p>`)}</div>
+  ${c.plan?.brand || c.plan?.website ? `<p class="hint">${c.plan.brand ? `Brand: ${esc(br?.productName || c.plan.brand)}` : ""}${c.plan.website ? `<br>Website: ${esc(c.plan.website)}` : ""}</p>` : '<p class="hint">Your dashboard comes ready to use. Your setup provider will add your branding separately.</p>'}`)}</div>
 ${nav(c, primary("Continue"))}`;
 }
 
@@ -185,7 +186,7 @@ ${showMeHow(["registrar-nameservers"])}
 ${nav(c, `${mini(c, "domain-edit", "Change domain", "btn o")}${mini(c, "cf-recheck", "Check now", "btn p")}`)}`;
   }
   const mode = c.flash?.form?.mode || d?.mode || (isDemo(c.b) ? "manual" : "cloudflare");
-  const zone = c.flash?.form?.domain || d?.zone || (c.s.email?.sendingDomain ? c.s.email.sendingDomain.replace(/^(mail|send|email|mg|news)\./, "") : "");
+  const zone = c.flash?.form?.domain || d?.zone || c.plan?.domain || (c.s.email?.sendingDomain ? c.s.email.sendingDomain.replace(/^(mail|send|email|mg|news)\./, "") : "");
   const saved = d?.mode === "cloudflare" ? secretHint(c.b.id, "cf_token") : null;
   const replace = d?.mode === "cloudflare" && cf?.status === "active" && cf.existing && !d.confirmed
     ? `${notice("warn", `<b>app.${esc(d.zone!)}</b> already points somewhere else.`)}<label class="opt"><input type="checkbox" name="replace" value="1"><b>Replace it with my new server</b><small>Nothing else on your domain changes.</small></label>` : "";
@@ -666,8 +667,8 @@ function domainAddScreen(c: Ctx): string {
     return `${head(c, hostOf(s) ? "Change your web address" : "Add your own web address", `${P(c)} will open at <b>app.</b>your domain. Your agency keeps working at its Railway address while this is set up.`)}
 <div class="body">${mainForm(c, "domain-add-start", `
   <label class="f" for="domain">Your domain</label>
-  <input id="domain" name="domain" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" placeholder="yourbusiness.com" value="${esc(c.flash?.form?.domain ?? "")}">
-  <p class="hint">Your dashboard will be at <b id="pv">app.${esc(c.flash?.form?.domain || "your-domain")}</b>.</p>
+  <input id="domain" name="domain" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="253" placeholder="yourbusiness.com" value="${esc(c.flash?.form?.domain ?? c.plan?.domain ?? "")}">
+  <p class="hint">Your dashboard will be at <b id="pv">app.${esc(c.flash?.form?.domain || c.plan?.domain || "your-domain")}</b>.</p>
   ${secretIn("token", "Paste your Railway token", saved, "Railway account token")}
   <p class="hint">The same kind of token as when you set up (Account Settings, Tokens, <b>No workspace</b>). We use it for this change only, then delete it.</p>
   ${showMeHow(["railway-token"])}`)}</div>
@@ -832,7 +833,8 @@ export function wizardPage(b: Buyer, s: SetupData, code: string, sid: string, vi
 }
 /** The colour a step takes (its provider's): buttons, the active step in the list and the progress bar pick it up. Everything else stays white. */
 function wizardHtml(b: Buyer, s: SetupData, code: string, sid: string, view: StepId, flash?: SetupData["flash"], opt = "") {
-  const c: Ctx = { b, s, code, sid, view, flash, opt };
+  const plan = launchPlanningEnabled() && !b.demo && !b.revoked_at ? launchRecord(b.id).plan : undefined;
+  const c: Ctx = { b, s, code, sid, view, flash, opt, plan };
   const acc = stepKey(s, view, opt);
   const live = isLive(c);
   const mainSteps = STEPS.filter((id) => !isOptional(id));
@@ -843,7 +845,7 @@ function wizardHtml(b: Buyer, s: SetupData, code: string, sid: string, view: Ste
   // A one-time link (owner password reset): a big button, shown once and never stored.
   const flLink = flash?.link && /^https?:\/\/[^\s"'<>]+$/.test(flash.link)
     ? `<p class="resetlink"><a class="btn p big" href="${esc(flash.link)}" target="_blank" rel="noopener noreferrer" data-owner-reset-link>Set a new password ${icon("ext")}</a></p>` : "";
-  const title = `${stepMeta(b, view).title} · Set up ${s.brand?.productName || NEUTRAL}`;
+  const title = `${stepMeta(b, view).title} · Set up ${s.brand?.productName || plan?.brand || NEUTRAL}`;
   return `<!doctype html>
 <html lang="en-AU">
 <head>
@@ -860,7 +862,7 @@ ${live ? `<noscript><meta http-equiv="refresh" content="8"></noscript>` : ""}
 </head>
 <body${b.style === "neutral" ? ' data-neutral-onboarding' : ""}>
 <div class="ribbon" aria-hidden="true"></div>
-<header class="top"><a class="mark" href="/setup/${esc(code)}">${markLogo(s.brand?.logo)}<span>${esc(s.brand?.productName || "Your agency")}</span></a>
+<header class="top"><a class="mark" href="/setup/${esc(code)}">${markLogo(s.brand?.logo)}<span>${esc(s.brand?.productName || plan?.brand || "Your agency")}</span></a>
 <nav><a href="/guide" target="_blank" rel="noopener">Full guide</a></nav></header>
 <div class="shell wiz acc-${acc}" data-status="/setup/${esc(code)}/status" data-rev="${statusRev(c)}"${live ? ' data-live="1"' : ""}>
 ${rail(c)}

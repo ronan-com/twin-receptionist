@@ -1,3 +1,4 @@
+import { buyerPortalRoute } from "./buyerPortal";
 import { backupsRoute, startBackups } from "./backup";
 import { countryForTimezone, defaultHours, typeOfNumber, type Business, type IndustryKey, type NumberState, type Settings, type Voice } from "../src/lib/shared";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -678,6 +679,9 @@ async function route(req: Request, server?: { requestIP(r: Request): { address: 
     if (method !== "GET" && method !== "HEAD") return json({ error: "Not found" }, 404);
     return process.env.DEMO_ROUTES === "1" ? await demoPage(path, req) : page(path);
   }
+
+  // The portal validates every POST against the configured HTTPS agency origin.
+  if (process.env.UNIFIED_BUYER_PORTAL === "1" && path.startsWith("/api/buyer-portal/")) return buyerPortalRoute(req);
 
   // A browser sends its cookie with any request, so refuse changes that come
   // from a form on some other website.

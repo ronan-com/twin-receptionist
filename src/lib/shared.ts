@@ -963,6 +963,9 @@ export type Account = {
   access: { clientId: string; role: "manager" | "viewer" }[];
   // SINGLE_AGENCY=1: the whole server is this one agency (no platform team above it).
   singleAgency?: boolean;
+  /** This independent owner can manage buyer portal sign-in under Account. */
+  buyerPortalSettings?: boolean;
+  viaBuyerPortal?: boolean;
   // May change the server's own settings (Settings, "Email and calendars").
   serverSettings?: boolean;
   // The "Ask for help" AI assistant is on for this person (server has an OPENROUTER_API_KEY and they are an agency owner or admin).

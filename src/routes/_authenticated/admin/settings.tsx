@@ -53,7 +53,7 @@ function AdminSettingsPage() {
   return (
     <div className="space-y-5" data-page="admin-settings">
       <PageHeader eyebrow={platform ? "Platform console" : "Agency console"} title="Settings" description={orgName || "Your team"} />
-      {ws.session?.needsPassword && tab !== "account" ? (
+      {ws.session?.needsPassword && !ws.session.viaBuyerPortal && tab !== "account" ? (
         <Notice tone="warning" title="Choose a password" action={<Button size="sm" variant="outline" className="h-7 bg-white text-[12px]" onClick={() => setTab("account")} data-action="choose-password">{ws.session.passwordNow === false && !ws.session.passwordByEmail ? "How" : "Set password"}</Button>}>
           {ws.session.passwordNow === false
             ? ws.session.passwordByEmail
@@ -376,6 +376,9 @@ function AccountSection() {
           </div>
         ) : null}
       </form>
+      {ws.session?.buyerPortalSettings ? (
+        <div className="mt-4"><a className="text-sm underline" href="/api/buyer-portal/settings">Manage buyer portal sign-in</a></div>
+      ) : null}
       {!ws.viewing && !ws.isPlatformAdmin ? <DeleteMyAccount email={ws.session?.user.email ?? ""} /> : null}
     </Panel>
   );

@@ -3,6 +3,8 @@
 //   actions   one function per form the buyer can submit
 //   tick()    background work (build on Railway, add the custom domain, watch DNS, watch Resend)
 import { randomBytes } from "node:crypto";
+import { BRAND_MAX, brandError, launchPlanningEnabled, validBrand } from "./launch-fields";
+import { getLaunchPlan } from "./launch-planning";
 import { CONFIG, PLAIN_AGENCY_NAME, currentPackage, db, listPackages, now, type Buyer } from "./lib";
 import {
   ProviderError, cfCanEdit, cfEnsure, cfFindZone, cfRecords, cfZone, checkCloudflare,
@@ -214,10 +216,13 @@ export const actions: Record<string, Action> = {
   // ---- Brand ----
   brand(b, f) {
     const g = guard(b, "brand"); if (g) return g;
-    const requestedName = str(f.productName, 60).replace(/[\r\n]/g, " ");
+    if (launchPlanningEnabled() && !validBrand(f.productName || "")) return err(brandError);
+    const requestedName = str(f.productName, BRAND_MAX).replace(/[\r\n]/g, " ");
     const previous = getSetup(b.id).brand;
-    const deferred = !requestedName && (previous?.deferred ?? !previous);
-    const productName = requestedName || previous?.productName || PLAIN_AGENCY_NAME;
+    const assigned = !previous && launchPlanningEnabled() && !b.demo && !b.revoked_at ? getLaunchPlan(b.id).brand : "";
+    const deferred = !requestedName && !assigned && (previous?.deferred ?? !previous);
+    const savedName = launchPlanningEnabled() ? str(previous?.productName, BRAND_MAX) : previous?.productName;
+    const productName = requestedName || savedName || assigned || PLAIN_AGENCY_NAME;
     const ownerEmail = str(f.ownerEmail, 200).toLowerCase();
     const ownerName = str(f.ownerName, 80).replace(/[\r\n]/g, " ");
     const keep = { productName: f.productName || "", ownerEmail: f.ownerEmail || "", ownerName: f.ownerName || "" };
@@ -1221,7 +1226,7 @@ async function tickRailCreate(id: number) {
     if (!rw.projectId) {
       progress(id, "Creating your project in Railway");
       const p = (await railway(token, "mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { id environments { edges { node { id name } } } } }", {
-        input: { name: s.brand!.productName.slice(0, 60), description: `${s.brand!.productName}: AI receptionist agency`, workspaceId: s.railway?.workspaceId, defaultEnvironmentName: "production" },
+        input: { name: s.brand!.productName.slice(0, BRAND_MAX), description: `${s.brand!.productName}: AI receptionist agency`, workspaceId: s.railway?.workspaceId, defaultEnvironmentName: "production" },
       })).projectCreate;
       setRw(id, (r) => { r.projectId = String(p.id); r.environmentId = p.environments?.edges?.[0]?.node?.id; r.createdAt = now(); });
       return;

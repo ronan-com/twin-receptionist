@@ -4,7 +4,10 @@
 // Keys are stored exactly like the buyer's own (sealed, deleted when the install finishes); a DNS login is kept only
 // if the admin ticks "keep for later changes". Every action is written to the audit log (support_log) with who and when,
 // never with a key. The buyer's wizard (wizard.ts) shows the steps done here as "Set up by your provider".
+import { BRAND_MAX } from "./launch-fields";
 import { sendSiteMail, siteMailConfigured } from "./mailer";
+import { portalBuyerEligible } from "./buyer-portal-eligibility";
+import { buyerPortalInvitePath, normalizeEmail, validPortalEmail } from "./buyer-portal-store";
 import { CONFIG, currentPackage, markInvited, now, setupLink, unbrand, type Buyer } from "./lib";
 import { asAdmin } from "./ctx";
 import { actions, allow, appUrlOf, firstOpen, hostOf, kick, stepDone, type Flash } from "./setup";
@@ -129,7 +132,7 @@ export async function fillStep(b: Buyer, admin: string, step: AssistId, f: Recor
   }
   if (didStep(s, step) && flash?.kind !== "err") updateSetup(b.id, mark(step, admin));
   else if (flash?.kind !== "err") out = { ...out, message: out.message || "Saved, but not finished yet." };
-  const note = step === "domain" ? `${s.domain?.mode || ""} ${s.domain?.host || ""}`.trim() : step === "brand" ? str(f.productName, 60) : "";
+  const note = step === "domain" ? `${s.domain?.mode || ""} ${s.domain?.host || ""}`.trim() : step === "brand" ? str(f.productName, BRAND_MAX) : "";
   audit(b, admin, `${out.ok ? "filled" : "tried"}: ${step}`, `${note}${out.ok ? "" : ` · ${out.message.slice(0, 120)}`}`.trim());
   return out;
 }
@@ -184,9 +187,18 @@ export const mailConfigured = siteMailConfigured;
 /** Emails are generic: no sign-off, and our product and company names are taken out of the text. */
 export const signOff = (_b?: unknown) => "";
 export const styled = (_b: unknown, text: string) => unbrand(text);
+/** Neutralize prose, but never rewrite the action URL or the mailbox needed to sign in. */
+function styledMail(b: unknown, to: string, subject: string, text: string, actionUrl?: string) {
+  const prose = (part: string) => to ? part.split(to).map((p) => styled(b, p)).join(to) : styled(b, part);
+  return {
+    subject: prose(subject),
+    text: actionUrl ? text.split(actionUrl).map(prose).join(actionUrl) : prose(text),
+  };
+}
 /** Sends one email from our site. null = sent; otherwise a sentence for the admin. `button` makes the link a button in the HTML twin. */
 export async function siteMail(b: Pick<Buyer, "id" | "style">, to: string, subject: string, text: string, button?: { label: string; url: string }): Promise<string | null> {
-  return sendSiteMail(to, styled(b, subject), styled(b, text), button);
+  const m = styledMail(b, to, subject, text, button?.url);
+  return sendSiteMail(to, m.subject, m.text, button);
 }
 
 // ---------------- Send owner their login ----------------
@@ -230,8 +242,8 @@ export function ownerLoginEmail(b: Pick<Buyer, "style">, s: SetupData, kind: "re
 
 // ---------------- Invite them (the last step: we did the setup, now they get their way in) ----------------
 export interface InviteState {
-  /** dashboard: their install is live, so they get their owner login. setup: not finished, so they get their setup link. */
-  kind: "dashboard" | "setup";
+  /** A completed install uses its owner login. Eligible unfinished installs use the buyer portal. */
+  kind: "dashboard" | "setup" | "portal";
   to: string;
   /** What the admin can copy and send by hand: their dashboard address, or their private setup link. */
   link: string;
@@ -239,8 +251,16 @@ export interface InviteState {
   done: string[];
   left: string[];
 }
+export function portalInvitation(b: Buyer, s: SetupData): string | null {
+  if (s.phase === "done" || b.revoked_at || b.demo || !portalBuyerEligible(b.id)) return null;
+  if (!siteMailConfigured() || !validPortalEmail(normalizeEmail(b.email))) return null;
+  return new URL(buyerPortalInvitePath(b), CONFIG.siteUrl).href;
+}
+
 export function inviteState(b: Buyer, s: SetupData): InviteState {
   if (s.phase === "done") return { kind: "dashboard", to: s.brand?.ownerEmail || b.email, link: appUrlOf(s) || "", done: [], left: [] };
+  const portal = portalInvitation(b, s);
+  if (portal) return { kind: "portal", to: b.email, link: portal, done: [], left: [] };
   const mine = hostOfBuyer(b.id);
   const link = mine?.dns_ok_at ? `https://${mine.host}/` : setupLink(b.code);
   const rows = stepRows(b, s);
@@ -256,6 +276,10 @@ export function setupInviteEmail(b: Buyer, st: InviteState): { subject: string; 
   const s = getSetup(b.id);
   const first = firstNameOf(b, s);
   const agency = s.brand?.productName || s.prefill?.agencyName || "";
+  if (st.kind === "portal") return {
+    subject: "Your buyer portal invitation",
+    text: `Hi ${first},\n\nOpen your buyer portal for ${agency || b.name}:\n\n${st.link}\n\nEnter this email address to receive your sign-in code. Your portal shows your launch progress and where to continue setup.`,
+  };
   const did = st.done.length ? `\nAlready done for you: ${st.done.join(", ")}.` : "";
   const todo = st.done.length ? ` ${st.left.length ? `Left for you: ${st.left.join(", ")}.` : "Everything is filled in."}` : "";
   const host = "A Railway account (Hobby plan, needs a card): your agency's server lives here.";
@@ -266,13 +290,16 @@ export function setupInviteEmail(b: Buyer, st: InviteState): { subject: string; 
   };
 }
 /** What "Email them the link" would send, for the preview page. Only for an agency that isn't live yet. */
-export function invitePreview(b: Buyer): { to: string; subject: string; text: string; link: string } | null {
+export function invitePreview(b: Buyer): { to: string; subject: string; text: string; link: string; buttonLabel: string } | null {
   const s = getSetup(b.id);
   const st = inviteState(b, s);
-  if (st.kind !== "setup") return null;
-  const m = setupInviteEmail(b, st);
-  return { to: st.to, subject: m.subject, text: m.text, link: st.link };
+  if (st.kind === "dashboard") return null;
+  const raw = setupInviteEmail(b, st);
+  const m = styledMail(b, st.to, raw.subject, raw.text, st.link);
+  return { to: st.to, subject: m.subject, text: m.text, link: st.link, buttonLabel: inviteButtonLabel(st) };
 }
+const inviteButtonLabel = (st: InviteState) => st.kind === "portal" ? "Open your buyer portal" : "Open your setup";
+
 export type InviteOut = { ok: true; kind: InviteState["kind"]; to: string; link: string; mailed: boolean; mailError?: string; minutes?: number; loginKind?: "reset" | "first" } | { ok: false; message: string };
 /**
  * "Send invite email to <email>": their dashboard login if they're live, otherwise their setup link with what's done and what's left.
@@ -290,10 +317,10 @@ export async function sendInvite(b: Buyer, admin: string, doFetch: typeof fetch 
   const wait = allow(`invite:${b.id}`, 6, 10 * 60_000);
   if (wait) return { ok: false, message: `That was a lot of tries. Wait ${Math.ceil(wait / 60)} minutes.` };
   const m = setupInviteEmail(b, st);
-  const err = await siteMail(b, st.to, m.subject, m.text, { label: "Open your setup", url: st.link });
+  const err = await siteMail(b, st.to, m.subject, m.text, { label: inviteButtonLabel(st), url: st.link });
   if (!err) markInvited(b.id);
-  audit(b, admin, "invite: setup link", err ? `not sent: ${err.slice(0, 80)}` : `emailed to ${st.to}`);
-  return { ok: true, kind: "setup", to: st.to, link: st.link, mailed: !err, mailError: err ?? undefined };
+  audit(b, admin, st.kind === "portal" ? "invite: buyer portal" : "invite: setup link", err ? `not sent: ${err.slice(0, 80)}` : `emailed to ${st.to}`);
+  return { ok: true, kind: st.kind, to: st.to, link: st.link, mailed: !err, mailError: err ?? undefined };
 }
 /** "I've sent it myself": records the invite without our email. */
 export function markInvitedByHand(b: Buyer, admin: string): Out {

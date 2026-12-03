@@ -11,7 +11,7 @@ const SEEN = "nudge.password";
 export function PasswordNudge() {
   const navigate = useNavigate();
   const s = useQuery(sessionQuery()).data;
-  const needs = Boolean(s?.signedIn && s.needsPassword && s.console);
+  const needs = Boolean(s?.signedIn && s.needsPassword && !s.viaBuyerPortal && s.console);
   useEffect(() => {
     if (!needs) return;
     try {

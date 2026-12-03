@@ -1,3 +1,5 @@
+import { renderSalesOffer, handleSalesOffer } from "./sales-offers";
+import { launchReviewAdminHtml, editLaunchReview } from "./launch-review";
 // /admin: our own dashboard for every agency (Twin Technologies only). Same look as the wizard.
 //   GET  /admin (or /admin/agencies)  real agencies (search + status filter), test runs collapsed at the bottom, or the sign-in page
 //   POST /admin/login                 email + password (ADMIN_EMAILS + ADMIN_PASSWORD_HASH)
@@ -22,10 +24,12 @@
 // access is on in their own app (on by default, with "Support can make changes"; the owner can switch either off); their app
 // writes each sign-in and each change to its audit log.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { recentActions, recordAction, type ActionResult } from "./operator-log";
+import { canSetPassword, markVerifiedSession, verifiedSession, operatorTables, personalHash, setPersonalPassword, verifyOperator } from "./operator-auth";
 import { sendSiteMail, siteMailConfigured } from "./mailer";
 import { CONFIG, addBuyer, currentPackage, humanSize, listPackages, db, markInvited, now, setupLink, sha256, unbrand, type Buyer } from "./lib";
 import { esc } from "./pages";
-import { addLaunchBuyer, getLaunchPlan, hasTwinWorkspace, launchPlanningEnabled, parseLaunchPlan, saveLaunchPlan, websiteStates, type LaunchPlan } from "./launch-planning";
+import { BRAND_MAX, addLaunchBuyer, buyersNeedingReview, launchRecord, launchPlanningEnabled, parseLaunchPlan, editLaunchPlan, planRevision, websiteStates, type LaunchPlan } from "./launch-planning";
 import { agencyUrl, allow, appUrlOf, stepDone, updateInfo } from "./setup";
 import { ago, hasSyncToken, allSnapshots, deleteSyncData, dot, fetchLogs, fetchClients, history, latestSnapshot, logSupport, pushPending, requestPush, seen, supportLog, syncNow, viewAsLink, type Stored } from "./sync";
 import { alertHistory } from "./alerts";
@@ -33,10 +37,11 @@ import { DEMO_READY } from "./demo";
 import { ALL_SECRETS, STEPS, getSetup, logRead, resetSetup, secretHint, updateSetup, type SetupData } from "./store";
 import { wizardPage } from "./wizard";
 import { liveAlerts, needsHelp, openCount, deleteTickets, fileOf, replyToTicket, listTickets, STATUS_LABEL, setTicketStatus, ticketById, ticketViewHtml, ticketsListHtml, type Status as TicketStatus } from "./tickets";
-import { assistPanel, assistRoute, inviteCard, isInstalling, statusJson } from "./assist-web";
-import { invitePreview } from "./assist";
+import { assistAction, assistPanel, assistRoute, inviteCard, isInstalling, statusJson } from "./assist-web";
+import { invitePreview, portalInvitation } from "./assist";
 import { removeHost } from "./hosts";
 import { createLink, rotateLink, toggleLink, listLinks } from "./genericlink";
+import { addTrainingVideo, readTrainingForm, removeTrainingVideo, trainingAdminForms, trainingView, trainingMedia } from "./training";
 
 // ---------------- settings ----------------
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -83,13 +88,20 @@ function sessionOf(req: Request): { sid: string; email: string } | null {
   if (!sid) return null;
   const r = db().query("SELECT email, expires_at FROM admin_sessions WHERE id_hash = ?").get(sha256(sid)) as { email: string; expires_at: string } | null;
   if (!r || Date.parse(r.expires_at) < Date.now() || !isAdminEmail(r.email)) return null;
-  return { sid, email: r.email };
+  const email = launchPlanningEnabled() ? r.email.trim().toLowerCase() : r.email;
+  if (launchPlanningEnabled() && personalHash(email) && !verifiedSession(sid)) {
+    // Retire a rollback-era shared session when refused, including on logout.
+    db().query("DELETE FROM admin_sessions WHERE id_hash = ?").run(sha256(sid));
+    return null;
+  }
+  return { sid, email };
 }
-function startSession(email: string): string {
+function startSession(email: string, proof?: "email" | "password"): string {
   tables();
   db().query("DELETE FROM admin_sessions WHERE expires_at < ?").run(now());
   const sid = randomBytes(32).toString("base64url");
   db().query("INSERT INTO admin_sessions (id_hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)").run(sha256(sid), email, now(), new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString());
+  if (proof && launchPlanningEnabled()) markVerifiedSession(sid, proof === "email");
   return `as=${sid}; Path=/admin; HttpOnly; SameSite=Strict${SECURE ? "; Secure" : ""}; Max-Age=${SESSION_HOURS * 3600}`;
 }
 const endCookie = `as=; Path=/admin; HttpOnly; SameSite=Strict${SECURE ? "; Secure" : ""}; Max-Age=0`;
@@ -146,6 +158,7 @@ const ICONS: Record<string, string> = {
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
+  book: '<path d="M4 5h7l1 2 1-2h7v14h-7l-1 2-1-2H4z"/>',
   grid: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
   steps: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
   zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
@@ -160,10 +173,10 @@ const ICONS: Record<string, string> = {
 };
 const icon = (n: string) => `<svg class="i" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
-type TopTab = "agencies" | "tickets" | "alerts" | "releases" | "settings";
+type TopTab = "agencies" | "tickets" | "alerts" | "releases" | "settings" | "training" | "offers";
 const recentAlerts = () => { const since = Date.now() - 24 * 3600_000; return alertHistory(200).filter((a) => Date.parse(a.at) >= since).length; };
 /** The top tabs: one link per section, each with its count. The two red badges keep the data-badge hooks admin-live.js updates. */
-const TAB_ICON: Record<TopTab, string> = { agencies: "users", tickets: "life", alerts: "bell", releases: "package", settings: "sliders" };
+const TAB_ICON: Record<TopTab, string> = { agencies: "users", tickets: "life", alerts: "bell", releases: "package", settings: "sliders", training: "book", offers: "package" };
 function topTabs(active: TopTab): string {
   const help = needsHelp().size, open = openCount();
   const agencies = (db().query("SELECT COUNT(*) AS n FROM buyers WHERE demo IS NOT 1").get() as { n: number }).n;
@@ -174,6 +187,7 @@ function topTabs(active: TopTab): string {
     t("tickets", "/admin/tickets", "Help tickets", open ? ` <span class="badge" data-badge="open" title="${open} open">${open}</span>` : ` <span class="badge" data-badge="open" hidden></span>`),
     t("alerts", "/admin/alerts", "Alerts", n(recentAlerts())),
     t("releases", "/admin/releases", "Releases"),
+    ...(launchPlanningEnabled() ? [t("training", "/admin/training", "Training library"), t("offers", "/admin/sales-packages", "Sales packages")] : []),
     t("settings", "/admin/settings", "Settings"),
   ].join("")}</nav>`;
 }
@@ -220,6 +234,9 @@ export async function sendForgotLink(email: string): Promise<"sent" | "unknown" 
   return err ? "failed" : "sent";
 }
 function forgotPage(msg = "", sent = false) {
+  if (launchPlanningEnabled() && !siteMailConfigured()) return page("Sign-in link", `<section class="card narrow">
+<h1>Get a sign-in link</h1><p>Site email is off. A server operator can issue your link with <code>bun admin.ts admin-link your@email.com</code>.</p>
+<p><a href="/admin">Back to sign in</a></p></section>`);
   return page("Forgot password", `<section class="card narrow">
 <h1>Forgot your password?</h1>
 ${sent ? notice("ok", "If that address is an admin, a sign-in link is on its way. It works once and runs out in 15 minutes.") : `<p class="lead">We'll email you a one-time sign-in link.</p>`}
@@ -235,12 +252,12 @@ function loginPage(msg = "", email = "") {
   return page("Sign in", `<section class="card narrow">
 <h1>AI Agency Admin</h1><p class="lead">Sign in to manage your agencies.</p>
 ${msg ? notice("err", esc(msg)) : ""}
-${ADMIN_HASH ? `<form method="post" action="/admin/login" class="body">
+${(ADMIN_HASH || launchPlanningEnabled()) ? `<form method="post" action="/admin/login" class="body">
   <label class="f" for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username" value="${esc(email)}">
   <label class="f" for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password">
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Sign in</button></div></div>
 </form>
-<p class="hint"><a href="/admin/forgot">Forgot your password?</a></p>` : `<p class="hint">Sign in with a one-time link: run <code>bun admin.ts admin-link you@yourcompany.com</code> on the server.</p>`}
+<p class="hint"><a href="/admin/forgot">${launchPlanningEnabled() ? "Sign in with a one-time link" : "Forgot your password?"}</a></p>` : `<p class="hint">Sign in with a one-time link: run <code>bun admin.ts admin-link you@yourcompany.com</code> on the server.</p>`}
 </section>`);
 }
 
@@ -266,10 +283,55 @@ const problemBadge = (st: Stored | null) => (st && st.snap.problems.length ? ` <
 
 function launchPlanFields(plan: LaunchPlan = { domain: "", website: "", websiteState: "pending" }) {
   return `<div class="three">
+<div><label class="f" for="launch-brand">Brand (optional)</label><input id="launch-brand" name="launchBrand" maxlength="${BRAND_MAX}" value="${esc(plan.brand || "")}"></div>
 <div><label class="f" for="launch-domain">Website domain (optional)</label><input id="launch-domain" name="launchDomain" maxlength="253" placeholder="example.com" value="${esc(plan.domain)}"></div>
 <div><label class="f" for="launch-website">Website URL (optional)</label><input id="launch-website" name="launchWebsite" type="url" maxlength="2048" placeholder="https://example.com" value="${esc(plan.website)}"></div>
 <div><label class="f" for="launch-website-state">Website status</label><select id="launch-website-state" name="launchWebsiteState">${Object.entries(websiteStates).map(([value, label]) => `<option value="${value}"${value === plan.websiteState ? " selected" : ""}>${label}</option>`).join("")}</select></div>
 </div>`;
+}
+
+function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: ReturnType<typeof launchRecord>) {
+  const { plan, twin, linked, conflict } = record;
+  const base = `/admin/b/${b.id}`;
+  const installed = s.phase === "done" || !!s.installedAt || !!snap;
+  const fields = [
+    ["Brand", record.brandNeedsReview ? `Needs review (up to ${BRAND_MAX} characters)` : plan.brand || s.brand?.productName || "Pending"],
+    ["Sage invite", b.invited_at ? "Invited " + when(b.invited_at) + " UTC" : "Not invited yet"],
+    ["Setup step", s.phase === "done" ? "Done" : s.phase === "idle" ? s.step : `${s.step} (${s.phase})`],
+    ["Website", [websiteStates[plan.websiteState], plan.website].filter(Boolean).join(" · ")],
+    ["Domain", plan.domain || (s.domain?.zone ? `Dashboard on ${s.domain.zone}` : "Pending")], ["Installed", s.installedAt ? when(s.installedAt) + " UTC" : installed ? "Yes" : "No"],
+    ["Last check-in", snap ? when(snap.receivedAt) + " UTC" : "None yet"],
+    ["Twin", conflict ? "Link needs review" : linked ? "Linked to this agency" : "No existing Twin link"],
+  ];
+  if (twin?.status) fields.push(["Twin status", twin.status]);
+  if (twin?.invitation) fields.push(["Twin invitation", twin.invitation]);
+  let next = ["Open support tools", base + "?tab=support"];
+  if (b.revoked_at) next = ["Review disabled link", base + "?tab=settings"];
+  else if (conflict) next = ["Review Twin mapping", base + "#agency-ids"];
+  else if (record.brandNeedsReview) next = ["Review brand", base + "#launch-plan"];
+  else if (s.phase === "failed" || s.phase === "create_failed") next = ["Review failed install", base + "?tab=setup"];
+  else if (!installed && s.phase !== "idle") next = ["Check install progress", base + "?tab=setup"];
+  else if (!installed && !b.invited_at && s.step === "welcome" && !twin?.invitation) next = ["Review invitation", base + "/email"];
+  else if (!installed) next = ["Review setup step", base + "?tab=setup"];
+  else if (!plan.domain || plan.websiteState !== "published") next = ["Update launch plan", base + "#launch-plan"];
+  return `<dl class="launch-progress">${fields.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+<p class="launch-next">Next: <a href="${next[1]}">${next[0]}</a></p>`;
+}
+
+function reviewSection() {
+  const held = buyersNeedingReview();
+  if (!held.length) return "";
+  return `<section class="card" id="twin-review"><h2>Needs review</h2><p class="hint">Verify the Sage ID before linking a Twin buyer.</p>
+<ul class="launch-review">${held.map(b => `<li><b>${esc(b.brand && b.brand.length > BRAND_MAX ? "Correct brand in inventory" : b.brand || "Brand pending")}</b><br><code>${esc(b.id)}</code>
+<br>Domain: ${esc(b.domain || "Pending")} · Website: ${esc(b.website || "Pending")}
+<br>Status: ${esc(b.status || "Unknown")} · Invitation: ${esc(b.invitation || "Unknown")}</li>`).join("")}</ul></section>`;
+}
+
+function actionHistory(b: Buyer) {
+  const log = recentActions(b);
+  return `<section class="card"><h2>Operator activity</h2>${log?.length ? `<ol class="launch-review">${log.map(r =>
+    `<li>${esc(when(r.at))} UTC · ${esc(r.actor)} · ${esc(r.action)} · <b>${r.ok ? "Succeeded" : "Failed"}</b></li>`).join("")}</ol>`
+    : `<p class="hint">${log ? "No actions recorded yet." : "Activity is unavailable."}</p>`}</section>`;
 }
 
 function listPage(sid: string, email: string, q: string, filter: string, flash = "") {
@@ -277,20 +339,23 @@ function listPage(sid: string, email: string, q: string, filter: string, flash =
   // The list is real agencies only. Test runs (the demo flag) sit in a small collapsed section at the bottom.
   const all = everyone.filter((r) => r.b.demo !== 1);
   const counts = Object.fromEntries(STATUSES.map((s) => [s, all.filter((r) => r.status === s).length]));
+  const planning = launchPlanningEnabled();
+  const plans = new Map(planning ? all.map(r => [r.b.id, launchRecord(r.b.id)] as const) : []);
   const needle = q.trim().toLowerCase();
-  const shown = all.filter((r) => (!filter || r.status === filter) && (!needle || [r.b.name, r.b.email, r.s.brand?.productName, r.s.domain?.host].some((v) => String(v || "").toLowerCase().includes(needle))));
+  const shown = all.filter((r) => (!filter || r.status === filter) && (!needle || [r.b.name, r.b.email, r.s.brand?.productName, r.s.domain?.host, plans.get(r.b.id)?.plan.brand, plans.get(r.b.id)?.plan.domain].some((v) => String(v || "").toLowerCase().includes(needle))));
   const snaps = allSnapshots();
   const syncing = all.filter((r) => seen(snaps.get(r.b.id) ?? null) === "live").length;
   const help = needsHelp();
   const tr = shown.map((r) => { const st = snaps.get(r.b.id) ?? null; return `<tr>
 <td data-l="Agency"><a href="/admin/b/${r.b.id}"><b>${esc(r.b.name)}</b></a>${help.has(r.b.id) ? ` <a class="pill failed" href="/admin/tickets/${help.get(r.b.id)}" title="They asked for a person during setup">Needs help</a>` : ""}${problemBadge(st)}<br><span class="hint">${esc([r.s.brand?.productName, r.b.email].filter(Boolean).join(" · "))}</span></td>
-<td data-l="Status">${pill(r.status)}${r.b.invited_at ? `<br><span class="hint">Invited ${esc(when(r.b.invited_at))}</span>` : r.status === "live" || r.status === "revoked" ? "" : `<br><span class="hint">Not invited yet</span>`}</td>
+<td data-l="${planning ? "Launch progress" : "Status"}">${pill(r.status)}${planning ? launchProgress(r.b, r.s, st, plans.get(r.b.id)!) : r.b.invited_at ? `<br><span class="hint">Invited ${esc(when(r.b.invited_at))}</span>` : r.status === "live" || r.status === "revoked" ? "" : `<br><span class="hint">Not invited yet</span>`}</td>
 <td data-l="Live at">${r.live ? `<a href="${esc(r.live)}" target="_blank" rel="noopener noreferrer">${esc(r.live.replace(/^https?:\/\//, ""))}</a>` : ""}</td>
 <td data-l="Sync">${syncCell(st)}</td>
 <td data-l="Version">${versionCell(r.b, r.s) || esc(st?.snap.appVersion || "")}${st ? `<br><span class="hint ${autoState(st).tone === "bad" ? "bad" : ""}">${esc(autoState(st).text)}</span>` : ""}</td>
 <td data-l="Calls 7d">${st ? st.snap.counts.calls7d : ""}</td>
 <td data-l="Last activity">${esc(when(r.updated))}</td></tr>`; }).join("");
   return page("Agencies", `${flash}
+${planning && !personalHash(email) && canSetPassword(sid, email) ? notice("info", '<a href="/admin/settings">Set your personal password</a> in Settings.') : ""}
 <section class="card">
 <p class="lead">${all.length} agenc${all.length === 1 ? "y" : "ies"}. ${counts.live} live, ${counts.installing} installing, ${counts.failed} failed. ${syncing} syncing now.</p>
 <form method="get" action="/admin" class="filters">
@@ -298,16 +363,17 @@ function listPage(sid: string, email: string, q: string, filter: string, flash =
   <select name="status" aria-label="Only show this status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}"${s === filter ? " selected" : ""}>${s} (${counts[s]})</option>`).join("")}</select>
   <button class="btn o" type="submit">Search</button>${q || filter ? ` <a class="hint" href="/admin">Clear</a>` : ""}
 </form>
-${shown.length ? `<div class="xscroll"><table class="records buyers"><thead><tr><th>Agency</th><th>Status</th><th>Live at</th><th>Sync</th><th>Version</th><th>Calls 7d</th><th>Last activity</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="hint">${all.length ? "No agencies match." : "No agencies yet. Make one below."}</p>`}
+${shown.length ? `<div class="xscroll"><table class="records buyers"><thead><tr><th>Agency</th><th>${planning ? "Launch progress" : "Status"}</th><th>Live at</th><th>Sync</th><th>Version</th><th>Calls 7d</th><th>Last activity</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="hint">${all.length ? "No agencies match." : "No agencies yet. Make one below."}</p>`}
 </section>
+${planning ? reviewSection() : ""}
 <section class="card" id="new-agency">
 <h2>New agency</h2>
-<p class="hint">Three details. We make their private setup link, then you choose to email it to them or copy it.</p>
+<p class="hint">${planning ? "Create the setup link now. You can add the website and domain later." : "Three details. We make their private setup link, then you choose to email it to them or copy it."}</p>
 <form method="post" action="/admin/buyers" class="body">${hiddenT(sid)}
   <div class="three"><div><label class="f" for="owner">Person's name</label><input id="owner" name="owner" required maxlength="80" autocomplete="off" placeholder="Dana Smith"></div>
   <div><label class="f" for="bemail">Email</label><input id="bemail" name="email" type="email" required maxlength="200" autocomplete="off" placeholder="dana@example.com"></div>
   <div><label class="f" for="name">Agency name</label><input id="name" name="name" required maxlength="120" autocomplete="off" placeholder="Acme AI"></div></div>
-  ${launchPlanningEnabled() ? launchPlanFields() : ""}
+  ${planning ? `<input type="hidden" name="requestId" value="${randomBytes(16).toString("hex")}">${launchPlanFields()}` : ""}
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Create agency and link</button></div></div>
 </form>
 </section>
@@ -394,7 +460,9 @@ const agTabOf = (v: string | null): AgTab => (AG_TABS.some(([k]) => k === v) ? (
 function buyerPage(sid: string, email: string, b: Buyer, flash = "", tab: AgTab = "overview") {
   const s = getSetup(b.id);
   const st = statusOf(b, s);
-  const link = setupLink(b.code);
+  const portal = portalInvitation(b, s);
+  const showPortal = tab === "overview" && !!portal;
+  const link = showPortal ? portal : setupLink(b.code);
   const held = ALL_SECRETS.map((n) => [n, secretHint(b.id, n)] as const).filter(([, h]) => h);
   const { text } = logRead(b.id);
   const live = isInstalling(s);
@@ -409,16 +477,19 @@ function buyerPage(sid: string, email: string, b: Buyer, flash = "", tab: AgTab 
     ["Invited", invitedCell(b)],
   ];
   const help = needsHelp();
-  const linkBlock = `<label class="f">Private setup link</label>
+  const linkBlock = `<label class="f">${showPortal ? "Buyer portal invitation" : "Private setup link"}</label>
 <div class="linkrow"><code id="setup-link">${esc(link)}</code>${copyBtn(link)}</div>
-${s.phase !== "done" && b.demo !== 1 && !b.revoked_at ? `<p><a class="btn o" href="/admin/b/${b.id}/email">Email them the link</a> <span class="hint">${b.invited_at ? `Last invited ${esc(when(b.invited_at))}.` : "Shows you the email first."}</span></p>` : ""}`;
+${s.phase !== "done" && b.demo !== 1 && !b.revoked_at ? `<p><a class="btn o" href="/admin/b/${b.id}/email">${portal ? "Email buyer portal invitation" : "Email them the link"}</a> <span class="hint">${b.invited_at ? `Last invited ${esc(when(b.invited_at))}.` : "Shows you the email first."}</span></p>` : ""}`;
   const hn = `/admin/b/${b.id}`;
-  const launch = launchPlanningEnabled() && !b.demo && !b.revoked_at ? getLaunchPlan(b.id) : null;
+  const launch = launchPlanningEnabled() && !b.demo ? launchRecord(b.id) : null;
   let content = "";
   if (tab === "overview") {
     content = `<section class="card">
 ${help.has(b.id) ? notice("err", `<b>They asked for a person during setup.</b> <a href="/admin/tickets/${help.get(b.id)}">Read and reply</a> · <a href="${hn}?tab=setup#assist">Set up for them</a>`) : ""}
+${launch ? `<h2>Launch progress</h2>${launchProgress(b, s, latestSnapshot(b.id), launch)}` : ""}
 <h2>Summary</h2>
+${launch ? launchReviewAdminHtml(b.id, hiddenT(sid)) : ""}
+${launch ? `<p class="hint" id="agency-ids">Sage ID ${b.id}${launch.portalId ? ` · Twin ID <code>${esc(launch.portalId)}</code>` : ""}</p>` : ""}
 <div class="summary">${rowsHtml.filter(([, v]) => v).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
 ${s.error && st === "failed" ? notice("err", esc(s.error)) : ""}
 ${linkBlock}
@@ -426,14 +497,15 @@ ${updateInfo(b, s)?.available ? `<p class="hint">An update (version ${esc(update
 ${b.revoked_at ? notice("info", `This link was turned off on ${esc(when(b.revoked_at))}.`) : ""}
 ${healthOverview(b, s)}
 </section>
-${launch ? `<section class="card" id="launch-plan">
+${launch && !b.revoked_at ? `<section class="card" id="launch-plan">
 <h2>Launch plan</h2>
 <p class="hint">Track the public website here. Saving does not change DNS, hosting, setup links or live connections.</p>
-<p>Twin workspace: <b>${hasTwinWorkspace(b.id) ? "Linked to this agency" : "No existing Twin link"}</b></p>
 <form method="post" action="${hn}/launch-plan" class="body">${hiddenT(sid)}
-  ${launchPlanFields(launch)}
+  <input type="hidden" name="revision" value="${planRevision(launch.plan)}">
+  ${launchPlanFields(launch.plan)}
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Save launch plan</button></div></div>
-</form></section>` : ""}`;
+</form></section>` : ""}
+${launchPlanningEnabled() ? actionHistory(b) : ""}`;
   } else if (tab === "setup") {
     const stuck = help.has(b.id) || st === "failed";
     content = `<section class="card setupfor${stuck ? " stuck" : ""}">
@@ -553,6 +625,12 @@ function settingsPage(sid: string, email: string, flash = "") {
 </div>
 <p class="hint">Signed in as ${esc(email)}. These come from the server's settings, so they are changed there.</p>
 </section>
+${launchPlanningEnabled() ? `<section class="card"><h2>Personal password</h2>
+${canSetPassword(sid, email) ? `<form action="/admin/password" method="post">${hiddenT(sid)}
+<label class="f" for="new-password">New password for ${esc(email)}</label>
+<input type="password" id="new-password" name="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+<p class="hint">Use at least 12 characters and a different password from the shared one. Your other sessions will end.</p>
+<button class="btn p">Save password</button></form>` : `<p><a href="/admin/forgot">Sign in with an email link</a> to set or change your password.</p>`}</section>` : ""}
 `, { sid, email, tab: "settings" });
 }
 
@@ -560,7 +638,7 @@ function settingsPage(sid: string, email: string, flash = "") {
 export interface AdminCtx {
   ip: string;
   sameOrigin: (req: Request) => boolean;
-  readForm: (req: Request) => Promise<Record<string, string> | null>;
+  readForm: (req: Request, maxBytes?: number) => Promise<Record<string, string> | null>;
   html: (body: string, status?: number, extra?: Record<string, string>) => Response;
   redirect: (to: string, extra?: Record<string, string>) => Response;
 }
@@ -589,6 +667,7 @@ const flashOf = (url: URL) => {
     "view-off": ["info", "The agency has switched Support access off in their app (Settings, Support). Ask them to turn it back on."],
     "view-no-app": ["err", "We don't have this app's address, or it was installed before syncing existed."],
     "view-unreachable": ["err", "Their app didn't answer. It may be down, restarting or asleep."],
+    "view-scope-unsupported": ["info", "This agency version cannot enforce client-only support access. No sign-in link was opened. Client-only access requires a compatible agency version."],
     "view-refused": ["err", "Their app didn't accept our token. It was installed before syncing existed, or its settings changed."],
     "view-error": ["err", "Their app didn't give a usable sign-in link."],
     "ticket-replied": ["ok", "Reply sent. Their app shows it within a few minutes."],
@@ -607,6 +686,8 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
   if (!adminEnabled()) return c.html(page("Admin", `<section class="card narrow"><h1>Admin is off</h1><p class="lead">Set ADMIN_EMAILS (and ADMIN_PASSWORD_HASH, or use <code>bun admin.ts admin-link</code>) to turn it on.</p></section>`), 404);
   tables();
 
+  if (launchPlanningEnabled()) operatorTables();
+
   // ---- signing in ----
   let m = path.match(/^\/admin\/login\/([A-Za-z0-9_-]{43})$/);
   if (m) {
@@ -618,25 +699,49 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
       return c.html(page("Sign in", `<section class="card narrow"><h1>Sign in as ${esc(r!.email)}</h1><form method="post" action="${esc(path)}"><div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Sign in</button></div></div></form></section>`));
     }
     if (method !== "POST" || !c.sameOrigin(req)) return c.html(loginPage("Please try again."), 403);
-    const wait = allow(`adminlogin:${c.ip}`, 10, 15 * 60_000);
+    const wait = allow(`${launchPlanningEnabled() ? "adminlink" : "adminlogin"}:${c.ip}`, 10, 15 * 60_000);
     if (wait) return c.html(loginPage(`Too many tries. Wait ${Math.ceil(wait / 60)} minutes.`), 429);
-    if (!okLink) return c.html(loginPage("That sign-in link has expired or was already used. Make a new one."), 410);
-    db().query("UPDATE admin_links SET used_at = ? WHERE token_hash = ?").run(now(), sha256(m[1]));
+    if (!r || !okLink) return c.html(loginPage("That sign-in link has expired or was already used. Make a new one."), 410);
+    let cookie: string | null;
+    if (!launchPlanningEnabled()) {
+      db().query("UPDATE admin_links SET used_at = ? WHERE token_hash = ?").run(now(), sha256(m[1]));
+      cookie = startSession(r.email);
+    } else {
+      const tokenHash = sha256(m[1]);
+      cookie = db().transaction(() => {
+        const consumed = db().query("UPDATE admin_links SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+          .run(now(), tokenHash, now());
+        return consumed.changes ? startSession(r.email.trim().toLowerCase(), "email") : null;
+      }).immediate();
+    }
+    if (!cookie) return c.html(loginPage("That sign-in link has expired or was already used. Make a new one."), 410);
     console.log(`[admin] ${r!.email} signed in with a one-time link`);
-    return c.redirect("/admin", { "Set-Cookie": startSession(r!.email) });
+    return c.redirect("/admin", { "Set-Cookie": cookie });
   }
   if (path === "/admin/login") {
     if (method !== "POST") return c.redirect("/admin");
     if (!c.sameOrigin(req)) return c.html(loginPage("Please try again."), 403);
     const f = (await c.readForm(req)) || {};
-    const email = String(f.email || "").trim().toLowerCase().slice(0, 200);
+    const planning = launchPlanningEnabled();
+    const address = planning && typeof f.email !== "string" ? "" : String(f.email || "");
+    const email = address.trim().toLowerCase().slice(0, 200);
     const wait = allow(`adminlogin:${c.ip}`, 10, 15 * 60_000) || allow(`adminlogin:${email}`, 10, 15 * 60_000);
     if (wait) return c.html(loginPage(`Too many tries. Wait ${Math.ceil(wait / 60)} minutes.`, email), 429);
     // Always check a hash, so a wrong email takes as long as a wrong password.
-    const good = ADMIN_HASH ? await Bun.password.verify(String(f.password || "").slice(0, 200), ADMIN_HASH).catch(() => false) : false;
-    if (!good || !isAdminEmail(email)) { console.log(`[admin] failed sign-in from ${c.ip}`); return c.html(loginPage("That email and password don't match.", email), 401); }
+    const hash = planning ? personalHash(email) : null;
+    const password = planning && typeof f.password !== "string" ? "" : String(f.password || "");
+    const good = planning ? await verifyOperator(password, hash, ADMIN_HASH)
+      : !!ADMIN_HASH && await Bun.password.verify(password.slice(0, 200), ADMIN_HASH).catch(() => false);
+    let cookie: string | null = null;
+    if (good && isAdminEmail(email)) {
+      cookie = planning ? db().transaction(() => {
+        // A password may have changed while verification was running.
+        return personalHash(email) !== hash ? null : startSession(email, hash ? "password" : undefined);
+      }).immediate() : startSession(email);
+    }
+    if (!cookie) { console.log(`[admin] failed sign-in from ${c.ip}`); return c.html(loginPage("That email and password don't match.", email), 401); }
     console.log(`[admin] ${email} signed in`);
-    return c.redirect("/admin", { "Set-Cookie": startSession(email) });
+    return c.redirect("/admin", { "Set-Cookie": cookie });
   }
 
   // ---- forgot password: a one-time sign-in link by email (15 minutes, same as `admin-link`). Same answer for every address. ----
@@ -664,18 +769,82 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
   }
   if (!sess) return method === "GET" && path === "/admin" ? c.html(loginPage()) : method === "GET" ? c.redirect("/admin") : c.html(loginPage("Please sign in again."), 401);
 
+  const media = path.match(/^\/admin\/training\/([a-f0-9-]{36})\/media$/i);
+  if (launchPlanningEnabled() && media && (method === "GET" || method === "HEAD")) {
+    return trainingMedia(media[1], req) ?? c.html(page("Video unavailable", "", { ...sess, tab: "training" }), 404);
+  }
+
+  // Uploads use bounded multipart rather than the ordinary tiny text forms.
+  if (path === "/admin/training/add" && method === "POST" && launchPlanningEnabled()) {
+    if (!c.sameOrigin(req)) return c.html(loginPage("Please reload the page."), 403);
+    const form = await readTrainingForm(req);
+    if (!form) return c.html(page("Training library", notice("err", "Invalid training form or file larger than 2 MB. Reload and try again."), { ...sess, tab: "training" }), 400);
+    if (!csrfOk(sess.sid, form.t)) return c.html(loginPage("Please reload the page."), 403);
+    if (!sessionOf(req)) return c.html(loginPage("Please sign in again."), 401);
+    const outcome = addTrainingVideo(form.input);
+    recordAction(sess.email, { action: "Add training video", ok: outcome.ok });
+    return outcome.ok ? c.redirect("/admin/training") : c.html(page("Training library", notice("err", esc(outcome.message)) + trainingAdminForms(csrf(sess.sid)), { ...sess, tab: "training" }), 400);
+  }
+
   // ---- every change: same origin + the session's CSRF token ----
   let f: Record<string, string> = {};
   if (method === "POST") {
-    const form = await c.readForm(req);
+    const form = await c.readForm(req, path === "/admin/sales-packages" && launchPlanningEnabled() ? 256 * 1024 : undefined);
     if (!form || !c.sameOrigin(req) || !csrfOk(sess.sid, form.t || "")) return c.html(page("Reload", `<section class="card narrow"><h1>Please reload the page</h1><p class="lead">Your form expired, so we didn't act on it.</p><p><a class="btn o" href="/admin">Back to agencies</a></p></section>`), 403);
+    if (launchPlanningEnabled() && !sessionOf(req)) return c.html(loginPage("Please sign in again."), 401);
     f = form;
   }
+  const result: ActionResult = { action: "", ok: false };
+  try {
+    return await signedInRoute(path, method, url, c, sess, f, result);
+  } finally {
+    if (method === "POST" && launchPlanningEnabled() && result.action) recordAction(sess.email, result);
+  }
+}
+
+async function signedInRoute(path: string, method: string, url: URL, c: AdminCtx,
+  sess: { sid: string; email: string }, f: Record<string, string>, result: ActionResult): Promise<Response> {
+  let m: RegExpMatchArray | null;
+  if (path === "/admin/password" && method === "POST" && launchPlanningEnabled()) {
+    result.action = "Set personal password";
+    result.ok = await setPersonalPassword(sess.sid, sess.email, f.password || "", ADMIN_HASH);
+    if (!result.ok) return c.html(settingsPage(sess.sid, sess.email, notice("err", "Sign in with a new email link and choose a personal password of 12 to 200 characters.")), 400);
+    return c.html(settingsPage(sess.sid, sess.email, notice("ok", "Password saved. Your other sessions have ended.")));
+  }
   if (path === "/admin/logout" && method === "POST") {
+    result.action = "Sign out";
     db().query("DELETE FROM admin_sessions WHERE id_hash = ?").run(sha256(sess.sid));
+    result.ok = true;
     return c.redirect("/admin", { "Set-Cookie": endCookie });
   }
   if (path === "/admin" && method === "GET") return c.html(listPage(sess.sid, sess.email, url.searchParams.get("q") || "", STATUSES.includes(url.searchParams.get("status") as Status) ? url.searchParams.get("status")! : "", flashOf(url)));
+
+  if (launchPlanningEnabled()) {
+    if (path === "/admin/sales-packages" && (method === "GET" || method === "POST")) {
+      if (method === "POST") {
+        result.action = "Edit standard sales packages";
+        const saved = handleSalesOffer(db(), null, new URLSearchParams(f));
+        result.ok = saved.ok;
+        if (!saved.ok) return c.html(page("Sales packages", notice("err", esc(saved.message)), { ...sess, tab: "offers" }), saved.status);
+        return c.redirect(path);
+      }
+      return c.html(page("Standard sales packages", renderSalesOffer(db(), null, { action: path, csrfField: "t", csrfToken: csrf(sess.sid) }), { ...sess, tab: "offers" }));
+    }
+    if (path === "/admin/training" && method === "GET") return c.html(page("Training library",
+      trainingAdminForms(csrf(sess.sid)) + (trainingView("/admin/training") || ""), { ...sess, tab: "training" }));
+    m = path.match(/^\/admin\/training\/([a-f0-9-]{36})(?:\/(media|remove))?$/i);
+    if (m) {
+      if (m[2] === "remove" && method === "POST") {
+        result.action = "Remove training video";
+        result.ok = removeTrainingVideo(m[1]);
+        return result.ok ? c.redirect("/admin/training") : c.html(page("Video unavailable", "", { ...sess, tab: "training" }), 404);
+      }
+      if (!m[2] && method === "GET") {
+        const content = trainingView("/admin/training", m[1]);
+        return c.html(page("Training library", content || notice("err", "Video unavailable."), { ...sess, tab: "training" }), content ? 200 : 404);
+      }
+    }
+  }
 
   // The whole fleet: every problem, and every alert we've raised.
   if (path === "/admin/problems" && method === "GET") return c.html(problemsPage(sess.sid, sess.email));
@@ -685,55 +854,84 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
 
   // "Start a demo": a demo buyer (no email), then their setup link. The button opens this in a new tab.
   if (path === "/admin/demo" && method === "POST") {
+    result.action = "Start test run";
     if (!DEMO_READY) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Test runs aren't set up on this site (DEMO_APP_URL and the test app's admin sign-in).").replace('class="notice ', 'class="notice flash ')), 400);
     const wait = allow(`demo:${sess.email}`, 30, 60 * 60_000);
     if (wait) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Too many test runs just now. Wait a few minutes.").replace('class="notice ', 'class="notice flash ')), 429);
     const stamp = new Date().toISOString().slice(11, 16);
     const b = addBuyer(`Test ${stamp}`, `demo-${randomBytes(3).toString("hex")}@example.com`, true);
+    result.buyer = b;
+    result.ok = true;
     console.log(`[admin] ${sess.email} started demo buyer ${b.id}`);
     return c.redirect(`/setup/${b.code}`);
   }
 
   // "Delete all test runs": every demo buyer and what we hold for them. Real agencies are never touched.
   if (path === "/admin/demo/delete-all" && method === "POST") {
-    const ids = (db().query("SELECT id FROM buyers WHERE demo = 1").all() as { id: number }[]).map((r) => r.id);
-    for (const id of ids) deleteBuyer(id);
-    console.log(`[admin] ${sess.email} deleted ${ids.length} test runs`);
-    return c.redirect(`/admin?m=${ids.length ? "tests-deleted" : "tests-none"}`);
+    result.action = "Delete test runs";
+    const demos = db().query("SELECT id, created_at FROM buyers WHERE demo = 1").all() as Pick<Buyer, "id" | "created_at">[];
+    for (const buyer of demos) {
+      let deleted = false;
+      try {
+        deleteBuyer(buyer.id);
+        deleted = true;
+      } finally {
+        if (launchPlanningEnabled()) recordAction(sess.email, { action: "Delete test run", buyer, ok: deleted });
+      }
+    }
+    result.ok = true;
+    console.log(`[admin] ${sess.email} deleted ${demos.length} test runs`);
+    return c.redirect(`/admin?m=${demos.length ? "tests-deleted" : "tests-none"}`);
   }
 
   // The generic onboarding link (genericlink.ts): turn it on/off, make a new address.
   if (path === "/admin/links/add" && method === "POST") {
+    result.action = "Create onboarding link";
     const l = createLink(sess.email, f.label, "neutral", "");
+    result.ok = !!l;
     return c.redirect(l ? "/admin?m=link-on#onboarding-link" : "/admin?m=bad");
   }
   m = path.match(/^\/admin\/links\/(new|new-neutral|\d{1,9}\/(?:toggle|rotate))$/);
   if (m && method === "POST") {
     const [what, act] = m[1].split("/");
     if (what.startsWith("new")) {
+      result.action = "Enable onboarding link";
       const l = listLinks()[0] ?? createLink(sess.email, "", "neutral", "");
-      if (l && !l.enabled) toggleLink(sess.email, l.id);
+      result.ok = !!l && (!!l.enabled || !!toggleLink(sess.email, l.id));
       return c.redirect("/admin?m=link-on");
     }
     const id = Number(what);
-    if (act === "toggle") { const on = toggleLink(sess.email, id); return c.redirect(on == null ? "/admin?m=bad" : on ? "/admin?m=link-on" : "/admin?m=link-off"); }
-    return c.redirect(rotateLink(sess.email, id) ? "/admin?m=link-rotated" : "/admin?m=bad");
+    if (act === "toggle") {
+      result.action = "Toggle onboarding link";
+      const on = toggleLink(sess.email, id);
+      result.ok = on != null;
+      return c.redirect(on == null ? "/admin?m=bad" : on ? "/admin?m=link-on" : "/admin?m=link-off");
+    }
+    result.action = "Rotate onboarding link";
+    result.ok = !!rotateLink(sess.email, id);
+    return c.redirect(result.ok ? "/admin?m=link-rotated" : "/admin?m=bad");
   }
 
   if (path === "/admin/buyers" && method === "POST") {
+    result.action = "Create agency";
     const name = String(f.name || "").trim().replace(/[\r\n]/g, " ").slice(0, 120);
     const owner = String(f.owner || "").trim().replace(/[\r\n]/g, " ").slice(0, 80);
     const email = String(f.email || "").trim().toLowerCase().slice(0, 200);
     if (!name || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Give the agency name and a real email address.").replace('class="notice ', 'class="notice flash ')), 400);
     const launch = launchPlanningEnabled() ? parseLaunchPlan(f) : null;
     if (launch?.ok === false) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", esc(launch.message))), 400);
-    const b = launch ? addLaunchBuyer({ name, owner, email, plan: launch.plan, actor: sess.email }) : addBuyer(name, email, false);
+    if (launch && f.requestId && !/^[a-f0-9]{32}$/.test(f.requestId)) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Reload the agency form.")), 400);
+    const b = launch ? addLaunchBuyer({ name, owner, email, plan: launch.plan, actor: sess.email, requestId: f.requestId }) : addBuyer(name, email, false);
+    if (!b) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "That agency has been deleted. Reload to create another.")), 409);
     // These details pre-fill the existing wizard. The launch transaction also does this when enabled.
     if (!launch) updateSetup(b.id, (x) => { x.prefill = { ownerName: owner, ownerEmail: email, agencyName: name }; });
+    result.buyer = b;
+    result.ok = true;
     console.log(`[admin] ${sess.email} added buyer ${b.id}`);
-    const link = setupLink(b.code);
+    const portal = portalInvitation(b, getSetup(b.id));
+    const link = portal ?? setupLink(b.code);
     return c.html(page("Agency added", `<section class="card">
-<h1>${esc(b.name)} is added</h1><p class="lead">Their private setup link is ready. Nobody has been emailed yet. Choose how to send it:</p>
+<h1>${esc(b.name)} is added</h1><p class="lead">Their ${portal ? "buyer portal invitation" : "private setup link"} is ready. Nobody has been emailed yet. Choose how to send it:</p>
 <div class="linkrow"><code id="new-link">${esc(link)}</code>${copyBtn(link)}</div>
 <div class="nav"><a class="btn g" href="/admin">← All agencies</a><div class="right"><a class="btn p" href="/admin/b/${b.id}/email">Email them the link</a> <a class="btn o" href="/admin/b/${b.id}">Open agency</a></div></div>
 <p class="hint">"Email them the link" shows you the email first. Or press Copy above and send the link yourself.</p>
@@ -743,13 +941,18 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
   // "Set up for them" (assist.ts): the forms in the panel, and the install log's live status.
   m = path.match(/^\/admin\/b\/(\d{1,9})\/(status|assist\/[a-z-]{2,30})$/);
   if (m) {
+    if (method === "POST" && m[2].startsWith("assist/")) {
+      result.action = assistAction(m[2].slice(7));
+      result.buyerId = Number(m[1]);
+    }
     const b = buyerById(Number(m[1]));
     if (!b) return c.html(page("Not found", `<section class="card narrow"><h1>No such agency</h1><p><a href="/admin">← All agencies</a></p></section>`), 404);
     const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
     if (m[2] === "status") return method === "GET" ? json(statusJson(b, Number(url.searchParams.get("from") || 0) || 0)) : c.redirect(`/admin/b/${b.id}`);
     if (method !== "POST") return c.redirect(`/admin/b/${b.id}`);
     console.log(`[admin] ${sess.email}: ${m[2]} buyer ${b.id}`);
-    return assistRoute(m[2].slice(7), b, f, { sid: sess.sid, email: sess.email, h: { hiddenT, notice, copyBtn, when, page }, redirect: (to) => c.redirect(to), html: (body, status) => c.html(body, status), json });
+    result.buyer = b;
+    return assistRoute(m[2].slice(7), b, f, { sid: sess.sid, email: sess.email, result, h: { hiddenT, notice, copyBtn, when, page }, redirect: (to) => c.redirect(to), html: (body, status) => c.html(body, status), json });
   }
 
   // ---- help tickets (tickets.ts) ----
@@ -759,6 +962,11 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
   }
   m = path.match(/^\/admin\/tickets\/(\d{1,9})(?:\/(reply|close|reopen|file\/(\d{1,9})))?$/);
   if (m) {
+    if (method === "POST") {
+      if (m[2] === "reply") result.action = "Reply to ticket";
+      if (m[2] === "close") result.action = "Close ticket";
+      if (m[2] === "reopen") result.action = "Reopen ticket";
+    }
     const t = ticketById(Number(m[1]));
     if (!t) return c.html(page("Not found", `<section class="card narrow"><h1>No such ticket</h1><p><a href="/admin/tickets">← Help tickets</a></p></section>`), 404);
     const what = m[2];
@@ -770,27 +978,41 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
     if (!what && method === "GET") return c.html(page(t.subject, ticketViewHtml(t, hiddenT(sess.sid), flashOf(url)), { sid: sess.sid, email: sess.email, tab: "tickets" }));
     if (method !== "POST") return c.redirect(`/admin/tickets/${t.id}`);
     console.log(`[admin] ${sess.email}: ${what} ticket ${t.id}`);
+    result.buyerId = t.buyer_id;
     if (what === "reply") {
       const r = replyToTicket(t.id, sess.email, f.body || "");
+      result.ok = r.ok;
       return c.redirect(`/admin/tickets/${t.id}${r.ok ? "?m=ticket-replied" : "?m=ticket-empty"}`);
     }
     if (what === "close" || what === "reopen") {
-      setTicketStatus(t.id, (what === "close" ? "closed" : "open") as TicketStatus);
+      result.ok = setTicketStatus(t.id, (what === "close" ? "closed" : "open") as TicketStatus);
       return c.redirect(what === "close" ? "/admin/tickets?m=ticket-closed" : `/admin/tickets/${t.id}?m=ticket-reopened`);
     }
   }
 
-  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|launch-plan|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
+  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|launch-plan|launch-review|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
   if (m) {
+    const what = m[2];
+    // The route expression above enumerates every accepted agency operation.
+    if (method === "POST" && what && what !== "email" && what !== "setup") {
+      result.action = what;
+      result.buyerId = Number(m[1]);
+    }
     const b = buyerById(Number(m[1]));
     if (!b) return c.html(page("Not found", `<section class="card narrow"><h1>No such agency</h1><p><a href="/admin">← All agencies</a></p></section>`), 404);
-    const what = m[2];
+    result.buyer = b;
     if (!what && method === "GET") return c.html(buyerPage(sess.sid, sess.email, b, flashOf(url), agTabOf(url.searchParams.get("tab"))));
+    if (what === "launch-review" && method === "POST" && launchPlanningEnabled() && !b.demo && !b.revoked_at) {
+      result.action = "Update launch checks";
+      const review = editLaunchReview(b.id, f, sess.email);
+      result.ok = review.ok;
+      return review.ok ? c.redirect(`/admin/b/${b.id}`) : c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(review.message))), review.status);
+    }
     if (what === "launch-plan") {
       if (!launchPlanningEnabled() || b.demo || b.revoked_at || method !== "POST") return c.redirect(`/admin/b/${b.id}`);
-      const launch = parseLaunchPlan(f);
-      if (!launch.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(launch.message))), 400);
-      saveLaunchPlan(b.id, launch.plan, sess.email);
+      const launch = editLaunchPlan(b.id, f, sess.email);
+      if (!launch.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(launch.message))), launch.status);
+      result.ok = true;
       return c.redirect(`/admin/b/${b.id}#launch-plan`);
     }
     if (what === "email" && method === "GET") {
@@ -800,7 +1022,7 @@ export async function adminRoute(req: Request, url: URL, c: AdminCtx): Promise<R
       const can = siteMailConfigured();
       return c.html(page("Email preview", `<section class="card">
 <h1>Email them the link</h1>
-<p class="lead">This is exactly what ${esc(pv.to)} would get, with an "Open your setup" button under it.</p>
+<p class="lead">This is exactly what ${esc(pv.to)} would get, with an "${esc(pv.buttonLabel)}" button under it.</p>
 <div class="summary"><div><span>To</span><b>${esc(pv.to)}</b></div><div><span>Subject</span><b>${esc(pv.subject)}</b></div></div>
 <pre class="emailprev">${esc(pv.text)}</pre>
 ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">${hiddenT(sess.sid)}<div class="nav"><a class="btn g" href="/admin/b/${b.id}">Not now</a><div class="right"><button class="btn p" type="submit">Send this email to ${esc(pv.to)}</button></div></div></form>` : notice("info", "Email isn't set up on this site (SITE_SMTP_URL and SITE_MAIL_FROM), so it can't be sent from here. Copy the link and send it yourself.")}
@@ -826,15 +1048,33 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
     }
     if (method !== "POST") return c.redirect(`/admin/b/${b.id}`);
     console.log(`[admin] ${sess.email}: ${what} buyer ${b.id}`);
-    if (["revoke", "restore", "reset"].includes(what!)) logSupport(b.id, sess.email, what === "revoke" ? "turned their link off" : what === "restore" ? "turned their link back on" : "reset their setup");
-    if (what === "revoke") { db().query("UPDATE buyers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), b.id); return c.redirect(`/admin/b/${b.id}?tab=settings&m=revoked`); }
-    if (what === "restore") { db().query("UPDATE buyers SET revoked_at = NULL WHERE id = ?").run(b.id); return c.redirect(`/admin/b/${b.id}?tab=settings&m=restored`); }
-    if (what === "reset") { resetSetup(b.id); return c.redirect(`/admin/b/${b.id}?tab=settings&m=reset`); }
-    if (what === "delete") { deleteBuyer(b.id); return c.redirect("/admin?m=deleted"); }
+    if (what === "revoke" || what === "restore" || what === "reset") {
+      const note = { revoke: "turned their link off", restore: "turned their link back on", reset: "reset their setup" }[what];
+      const planning = launchPlanningEnabled();
+      if (!planning) logSupport(b.id, sess.email, note);
+      if (what === "revoke") db().query("UPDATE buyers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(now(), b.id);
+      else if (what === "restore") db().query("UPDATE buyers SET revoked_at = NULL WHERE id = ?").run(b.id);
+      else resetSetup(b.id);
+      result.ok = true;
+      if (planning) logSupport(b.id, sess.email, note);
+      const message = { revoke: "revoked", restore: "restored", reset: "reset" }[what];
+      return c.redirect(`/admin/b/${b.id}?tab=settings&m=${message}`);
+    }
+    if (what === "delete") {
+      // The legacy mapping reserves this Sage ID, including during rollback.
+      if (launchPlanningEnabled() && launchRecord(b.id).portalId) {
+        return c.html(buyerPage(sess.sid, sess.email, b,
+          notice("err", "This agency has a Twin mapping. Turn off its setup link to keep that mapping."), "settings"), 409);
+      }
+      deleteBuyer(b.id);
+      result.ok = true;
+      return c.redirect("/admin?m=deleted");
+    }
     if (what === "push-update") {
       const wait = allow(`support:${sess.email}`, 60, 60 * 60_000);
       if (wait) return c.redirect(`/admin/b/${b.id}?tab=support&m=bad`);
       const r = requestPush(b.id, sess.email);
+      result.ok = r.ok;
       logSupport(b.id, sess.email, "push-update", r.ok ? "requested" : `refused: ${r.reason}`);
       return c.redirect(`/admin/b/${b.id}?tab=support&m=${r.ok ? "push-ok" : `push-${r.reason}`}`);
     }
@@ -842,6 +1082,7 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
       const wait = allow(`support:${sess.email}`, 60, 60 * 60_000);
       if (wait) return c.redirect(`/admin/b/${b.id}?tab=support&m=bad`);
       const r = await fetchLogs(b.id, appUrlOf(getSetup(b.id)));
+      result.ok = r.ok;
       logSupport(b.id, sess.email, "fetch-logs", r.ok ? `${r.lines.length} lines` : `refused: ${r.reason}`);
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=logs-${r.reason}`);
       return c.html(page("Recent logs", `<section class="card">
@@ -855,11 +1096,12 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
       const wait = allow(`support:${sess.email}`, 60, 60 * 60_000);
       if (wait) return c.redirect(`/admin/b/${b.id}?tab=support&m=bad`);
       const r = await fetchClients(b.id, appUrlOf(getSetup(b.id)));
+      result.ok = r.ok;
       logSupport(b.id, sess.email, "list-clients", r.ok ? `${r.clients.length} businesses` : `refused: ${r.reason}`);
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       return c.html(page("View as a client", `<section class="card">
 <h1>View as a client of ${esc(b.name)}</h1>
-<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens that business's dashboard as a support person, through a link that works once for 60 seconds.</p>
+<p class="lead">Their businesses, read live from their app (not kept here). "View as" opens only that business's dashboard on compatible agency versions, through a link that works once for 60 seconds. Older versions cannot enforce this scope and will not open a link.</p>
 ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th>Business</th><th></th></tr></thead><tbody>${r.clients.map((cl) => `<tr><td data-l="Business">${esc(cl.name || "(no name yet)")}</td><td data-l=""><form method="post" action="/admin/b/${b.id}/view-as">${hiddenT(sess.sid)}<input type="hidden" name="client" value="${esc(cl.id)}"><button class="btn p" type="submit">View as</button></form></td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">They have no businesses yet.</p>`}
 <p><a href="/admin/b/${b.id}?tab=support">← Back to ${esc(b.name)}</a></p>
 </section>`, sess));
@@ -870,10 +1112,12 @@ ${r.clients.length ? `<div class="xscroll"><table class="records"><thead><tr><th
       if (wait) return c.redirect(`/admin/b/${b.id}?tab=support&m=bad`);
       if (what === "sync") {
         const r = await syncNow(b.id, url);
+        result.ok = r.ok;
         logSupport(b.id, sess.email, "sync-now", r.ok ? "ok" : r.reason);
         return c.redirect(`/admin/b/${b.id}?tab=support&m=${r.ok ? "sync-ok" : `sync-${r.reason}`}`);
       }
       const r = await viewAsLink(b.id, url, fetch, String(f.client || ""));
+      result.ok = r.ok;
       logSupport(b.id, sess.email, "view-as", r.ok ? "link issued" : `refused: ${r.reason}`);
       if (!r.ok) return c.redirect(`/admin/b/${b.id}?tab=support&m=view-${r.reason}`);
       // A page with a link, not a redirect: the site's form-action rule keeps forms from sending the browser elsewhere.

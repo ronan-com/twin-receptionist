@@ -1,5 +1,6 @@
 // The checks for invite.test.ts: the admin's Add agency form and agency page, driven through adminRoute, with a tiny fake
 // SMTP server standing in for the site's mail sender (SITE_SMTP_URL).
+import { startFixtureSmtp } from "./fixture-smtp";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -8,36 +9,10 @@ import { tmpdir } from "node:os";
 const dir = mkdtempSync(join(tmpdir(), "invite-test-"));
 const ADMIN = "boss@example.com";
 
-// ---- a fake SMTP server: keeps every message it's given (quoted-printable undone, so words aren't split) ----
-const qp = (t: string) => Buffer.from(t.replace(/=\n/g, "").replace(/=([0-9A-F]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))), "latin1").toString("utf8");
-const mails: { to: string; data: string }[] = [];
-const smtp = Bun.listen<{ buf: string; data: boolean; to: string; body: string }>({
-  hostname: "127.0.0.1", port: 0,
-  socket: {
-    open(s) { s.data = { buf: "", data: false, to: "", body: "" }; s.write("220 fake ESMTP\r\n"); },
-    data(s, chunk) {
-      s.data.buf += chunk.toString();
-      let i: number;
-      while ((i = s.data.buf.indexOf("\r\n")) >= 0) {
-        const line = s.data.buf.slice(0, i);
-        s.data.buf = s.data.buf.slice(i + 2);
-        if (s.data.data) {
-          if (line === ".") { s.data.data = false; mails.push({ to: s.data.to, data: qp(s.data.body) }); s.data.body = ""; s.write("250 queued\r\n"); }
-          else s.data.body += line + "\n";
-          continue;
-        }
-        const cmd = line.slice(0, 4).toUpperCase();
-        if (cmd === "EHLO" || cmd === "HELO") s.write("250 fake\r\n");
-        else if (cmd === "MAIL") s.write("250 ok\r\n");
-        else if (cmd === "RCPT") { s.data.to = line.replace(/^RCPT TO:\s*<?([^>]*)>?.*$/i, "$1"); s.write("250 ok\r\n"); }
-        else if (cmd === "DATA") { s.data.data = true; s.write("354 go\r\n"); }
-        else if (cmd === "QUIT") { s.write("221 bye\r\n"); s.end(); }
-        else s.write("250 ok\r\n");
-      }
-    },
-  },
-});
+const { smtp, mails } = startFixtureSmtp();
 
+// Most cases below exercise the original installer invitations. The portal case opts in for one buyer.
+delete process.env.UNIFIED_BUYER_PORTAL;
 process.env.DATA_DIR = dir;
 process.env.SETUP_SECRET_KEY = Buffer.alloc(32, 5).toString("base64");
 process.env.SITE_URL = "http://localhost:4500";
@@ -257,4 +232,103 @@ describe("Invite them", () => {
       process.env.SITE_SMTP_URL = `smtp://127.0.0.1:${smtp.port}`;
     }
   });
+});
+
+
+test("eligible buyer receives the same private portal invitation shown in preview and copy", async () => {
+  const created = await call("POST", "/admin/buyers", { t: tok(await adminPage()), owner: "Harbor Owner", name: "Harbor Fixture", email: "harbor@example.test" });
+  const b = buyerByEmail("harbor@example.test");
+  expect(created.body).toContain("/setup/" + b.code);
+  const fingerprint = Buffer.from(b.code_hash).toString("hex");
+  process.env.UNIFIED_BUYER_PORTAL = `buyer:${b.id}:${fingerprint}`;
+  try {
+    const before = mails.length;
+    const preview = await call("GET", `/admin/b/${b.id}/email`);
+    const link = preview.body.match(/<code id="invite-link">([^<]+)<\/code>/)?.[1];
+    expect(link).toMatch(new RegExp("^http://localhost:4500/buyer/invite/" + b.id + "\\.[A-Za-z0-9_-]{43}$"));
+    expect(preview.body).toContain("Open your buyer portal");
+    expect(preview.body).not.toContain(b.code);
+    expect((await call("GET", `/admin/b/${b.id}?tab=setup`)).body).toContain(link!);
+    expect((await call("GET", `/admin/b/${b.id}`)).body).toContain(`data-copy="${link}"`);
+    expect(mails.length).toBe(before);
+    await call("POST", `/admin/b/${b.id}/assist/invite`, { t: tok(preview.body) });
+    expect(mails.length).toBe(before + 1);
+    expect(mails.at(-1)?.to).toBe("harbor@example.test");
+    expect(mails.at(-1)?.data).toContain(link!);
+    expect(mails.at(-1)?.data).not.toContain(b.code);
+    const outside = buyerByEmail("wendy@example.com");
+    expect(A.invitePreview(outside)?.link).toContain("/setup/" + outside.code);
+    process.env.UNIFIED_BUYER_PORTAL = "1";
+    const smtpUrl = process.env.SITE_SMTP_URL!;
+    delete process.env.SITE_SMTP_URL;
+    try { expect(A.invitePreview(b)?.link).toContain("/setup/" + b.code); }
+    finally { process.env.SITE_SMTP_URL = smtpUrl; }
+    const { addBuyer } = await import("../lib");
+    const legacy = addBuyer("Legacy mailbox", "fixture@example.c");
+    expect(A.invitePreview(legacy)?.link).toContain("/setup/" + legacy.code);
+    const fresh = await call("POST", "/admin/buyers", { t: tok(await adminPage()), owner: "New Owner", name: "Fresh Fixture", email: "fresh@example.test" });
+    const freshBuyer = buyerByEmail("fresh@example.test");
+    expect(fresh.body).toContain(A.invitePreview(freshBuyer)!.link);
+    expect(fresh.body).not.toContain(freshBuyer.code);
+  } finally { delete process.env.UNIFIED_BUYER_PORTAL; }
+});
+
+test("neutral mail styling preserves action URLs and matches the setup and portal previews", async () => {
+  const { addBuyer, CONFIG } = await import("../lib");
+  const { mailDeps } = await import("../mailer");
+  const original = { siteUrl: CONFIG.siteUrl, productName: CONFIG.productName, sellerName: CONFIG.sellerName, deliver: mailDeps.deliver };
+  const previousScope = process.env.UNIFIED_BUYER_PORTAL;
+  const delivered: Parameters<typeof mailDeps.deliver>[1][] = [];
+  // A realistic public hostname can contain the same brand name we remove from the email prose.
+  // Nothing connects to it: mail is captured at the transport boundary.
+  CONFIG.siteUrl = "https://setup.fixturevoice.test";
+  CONFIG.productName = "fixturevoice";
+  CONFIG.sellerName = "fixturevoice Technologies";
+  mailDeps.deliver = async (_smtp, mail) => { delivered.push(mail); };
+  try {
+    for (const kind of ["setup", "portal"] as const) {
+      if (kind === "portal") process.env.UNIFIED_BUYER_PORTAL = "1";
+      else delete process.env.UNIFIED_BUYER_PORTAL;
+      const b = addBuyer("fixturevoice Agency", `styled-${kind}@example.test`);
+      updateSetup(b.id, (s) => { s.prefill = { agencyName: b.name, ownerName: "Casey", ownerEmail: b.email }; });
+      const preview = A.invitePreview(b)!;
+      expect(preview.link).toStartWith(`https://setup.fixturevoice.test/${kind === "portal" ? "buyer/invite" : "setup"}/`);
+      expect(preview.text).toContain(preview.link);
+      expect(preview.text).not.toContain("fixturevoice Agency");
+      expect(preview.text).toContain("your AI receptionist agency Agency");
+      const r = await A.sendInvite(b, ADMIN);
+      expect(r).toMatchObject({ ok: true, kind, link: preview.link, mailed: true });
+      expect(delivered.at(-1)).toMatchObject({ to: preview.to, subject: preview.subject, text: preview.text });
+      expect(delivered.at(-1)?.html).toContain(`href="${preview.link}"`);
+      expect(delivered.at(-1)?.html).not.toContain("fixturevoice Agency");
+      expect(delivered.at(-1)?.html).toContain(preview.buttonLabel);
+    }
+
+    const dashboard = addBuyer("fixturevoice Agency", "fixturevoice-owner@example.test");
+    const app = "https://app.fixturevoice.test";
+    const reset = `${app}/reset/${"B".repeat(43)}`;
+    updateSetup(dashboard.id, (s) => {
+      s.phase = "done"; s.step = "done"; s.resultUrl = app;
+      s.brand = { productName: dashboard.name, ownerEmail: dashboard.email, ownPhoneAccount: false };
+    });
+    sync.newSyncToken(dashboard.id);
+    const r = await A.sendInvite(dashboard, ADMIN, Object.assign(async () => Response.json({ ok: true, url: reset, expiresInMinutes: 15 }), { preconnect: fetch.preconnect }));
+    expect(r).toMatchObject({ ok: true, kind: "dashboard", link: reset, mailed: true, loginKind: "reset" });
+    expect(delivered.at(-1)?.subject).toBe("your AI receptionist agency Agency is ready");
+    expect(delivered.at(-1)?.text).toContain(reset);
+    expect(delivered.at(-1)?.html).toContain(`href="${reset}"`);
+    expect(delivered.at(-1)?.text).not.toContain("fixturevoice Agency");
+    const first = await A.sendInvite(dashboard, ADMIN, Object.assign(async () => Response.json({ message: "No agency owner yet" }, { status: 409 }), { preconnect: fetch.preconnect }));
+    expect(first).toMatchObject({ ok: true, kind: "dashboard", link: app + "/", mailed: true, loginKind: "first" });
+    expect(delivered.at(-1)?.text).toContain(app + "/");
+    expect(delivered.at(-1)?.text).toContain(dashboard.email);
+    expect(delivered.at(-1)?.html).toContain(`href="${app}/"`);
+  } finally {
+    CONFIG.siteUrl = original.siteUrl;
+    CONFIG.productName = original.productName;
+    CONFIG.sellerName = original.sellerName;
+    mailDeps.deliver = original.deliver;
+    if (previousScope === undefined) delete process.env.UNIFIED_BUYER_PORTAL;
+    else process.env.UNIFIED_BUYER_PORTAL = previousScope;
+  }
 });

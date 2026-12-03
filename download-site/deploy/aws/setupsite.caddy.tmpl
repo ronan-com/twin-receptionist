@@ -1,16 +1,40 @@
-# Dropped into /opt/twin/sites/setupsite.caddy by remote-deploy.sh (__DOMAIN__ is replaced).
+# Rendered by render-setupsite-caddy.sh; canonical and optional legacy generic host(s).
 # The main Caddy gets the https certificate for it automatically.
-__DOMAIN__ {
+__SITE_HOSTS__ {
 	encode zstd gzip
-	# Forms and heartbeats are small.
-	request_body {
-		max_size 128KB
+	# Only these exact authenticated form endpoints have larger app-side limits.
+	# Caddy cannot establish authentication; the upstream still enforces auth, origin, CSRF and body limits.
+	@training {
+		method POST
+		path /admin/training/add
+	}
+	@offers {
+		method POST
+		path /admin/sales-packages /buyer/packages
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
-	reverse_proxy setup-site:4500
+	handle @training {
+		request_body {
+			max_size 2129920
+		}
+		reverse_proxy setup-site:4500
+	}
+	handle @offers {
+		request_body {
+			max_size 262144
+		}
+		reverse_proxy setup-site:4500
+	}
+	handle {
+		# Forms and heartbeats remain small everywhere else.
+		request_body {
+			max_size 128KB
+		}
+		reverse_proxy setup-site:4500
+	}
 }
 
 # A buyer's own setup-link domain (setup.theirdomain.com, a CNAME to __DOMAIN__): any name the setup site says is

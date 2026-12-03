@@ -3,6 +3,8 @@
 # (setup-site) behind the server's main Caddy. Modelled on deploy/answered/deploy.sh.
 #   DOMAIN=setup.yourcompany.com bash download-site/deploy/aws/deploy.sh
 # Optional:
+#   LEGACY_SETUP_DOMAIN=previous.example.com  optional former generic setup hostname, backend alias (no redirect)
+#   ADMIN_DOMAIN=setup.sageai.agency  optional existing admin alias; default unchanged
 #   DRY_RUN=1                       print every AWS step instead of doing it (no AWS calls at all)
 #   ADMIN_EMAILS=a@x.com,b@x.com    saved to SSM /setupsite/env/ADMIN_EMAILS
 #   ADMIN_PASSWORD_HASH='$argon2id$...'   from `bun download-site/admin.ts admin-hash`, saved to SSM
@@ -17,7 +19,10 @@ set -euo pipefail
 export AWS_PAGER=""
 DOMAIN=${DOMAIN:?set DOMAIN, e.g. DOMAIN=setup.yourcompany.com}
 DOMAIN=$(printf %s "$DOMAIN" | tr 'A-Z' 'a-z')
-[[ $DOMAIN =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "DOMAIN must be a plain host name like setup.yourcompany.com"; exit 1; }
+ADMIN_DOMAIN=$(printf %s "${ADMIN_DOMAIN:-setup.sageai.agency}" | tr 'A-Z' 'a-z')
+LEGACY_SETUP_DOMAIN=$(printf %s "${LEGACY_SETUP_DOMAIN:-}" | tr 'A-Z' 'a-z')
+source "$(dirname "$0")/routing-hosts.sh"
+validate_setup_hosts "$DOMAIN" "$ADMIN_DOMAIN" "$LEGACY_SETUP_DOMAIN"
 DRY=${DRY_RUN:-0}
 R=${AWS_REGION:-ap-southeast-2}; P=twinrecep
 SITE=$(cd "$(dirname "$0")/../.." && pwd)        # download-site/
@@ -84,7 +89,9 @@ if [ -n "${BUNDLE:-}" ]; then
 fi
 
 # ---- run it on the server ----
-ARGS="$BUCKET bundles/setupsite-$STAMP.tgz $R $DOMAIN $APPKEY $APPVER"
+# Quote empty optional fields explicitly; otherwise their positions shift under the remote shell.
+# Hostnames and optional version are strictly validated above before interpolation.
+ARGS="$BUCKET bundles/setupsite-$STAMP.tgz $R $DOMAIN '$APPKEY' '$APPVER' '$ADMIN_DOMAIN' '$LEGACY_SETUP_DOMAIN'"
 if [ "$DRY" = 1 ]; then
   say "would run on $INSTANCE (SSM AWS-RunShellScript):"
   echo "    aws s3 cp s3://$BUCKET/setupsite-remote-deploy.sh /opt/setupsite-remote-deploy.sh"

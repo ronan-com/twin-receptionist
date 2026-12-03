@@ -2,14 +2,16 @@
 # Runs ON the AWS server (through SSM) for each setup-site deploy. Touches only /opt/setupsite,
 # its own container/volume (setup-site, setupsite_setup-data), the site file
 # /opt/twin/sites/setupsite.caddy, a Caddy reload, and the chloe-setup-backup systemd timer.
-#   remote-deploy.sh <bucket> <bundle key> <region> <domain> [<app bundle key> <app version>]
+#   remote-deploy.sh <bucket> <bundle key> <region> <domain> [<app bundle key> <app version> [<admin domain> <legacy setup domain>]]
 set -euo pipefail
-BUCKET=$1; KEY=$2; R=$3; DOMAIN=$4; APPKEY=${5:-}; APPVER=${6:-}
+BUCKET=$1; KEY=$2; R=$3; DOMAIN=$4; APPKEY=${5:-}; APPVER=${6:-}; ADMIN_DOMAIN=${7:-setup.sageai.agency}; LEGACY_SETUP_DOMAIN=${8:-}
 [[ $DOMAIN =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "bad domain: $DOMAIN"; exit 1; }
 mkdir -p /opt/setupsite/incoming && cd /opt/setupsite
 rm -rf src.new && mkdir src.new
 aws s3 cp --only-show-errors "s3://$BUCKET/$KEY" bundle.tgz
 tar -xzf bundle.tgz -C src.new && rm bundle.tgz
+# Validate hosts and render before touching the running site.
+bash src.new/deploy/aws/render-setupsite-caddy.sh "$DOMAIN" "$ADMIN_DOMAIN" "$LEGACY_SETUP_DOMAIN" > setupsite.caddy.new
 rm -rf src.old; [ -d src ] && mv src src.old; mv src.new src
 cp src/deploy/aws/docker-compose.yml .
 
@@ -62,29 +64,20 @@ fi
 # Buyers can have their setup link on their own domain: Caddy needs its global on_demand_tls option for that (added once, checked, rolled back if rejected).
 bash src/deploy/aws/ensure-ondemand-tls.sh
 
-# Route the address through the main Caddy (https certificate is automatic).
-sed "s/__DOMAIN__/$DOMAIN/" src/deploy/aws/setupsite.caddy.tmpl > /opt/twin/sites/setupsite.caddy
-# setup.chloeeai.co keeps serving the APIs installed agencies call (sync, tickets, releases, broker) and the shared Google/Microsoft sign-in callback (/oauth/broker/*; BROKER_URL). It is also the owner's
-# master admin address (ADMIN_DOMAIN): /admin and its assets are served there directly. Every other page there goes to /admin;
-# on other hosts it forwards to the generic $DOMAIN, which is what buyer setup links use. To move admin later, change ADMIN_DOMAIN's default here.
-ADMIN_DOMAIN=${7:-setup.sageai.agency}
-ADMIN_PATHS="/admin /admin/* /styles.css /favicon.svg /admin-live.js /admin.css /tickets.css /wizard.css /wizard.js /chat.css /chat.js /fonts/*"
-site_block() { # <host> <paths served here> [redirect target for everything else, default: the generic $DOMAIN]
-  local to=${3:-}
-  [ -n "$to" ] || to="https://$DOMAIN{uri} 308"
-  printf '\n%s {\n\t@own path %s\n\thandle @own {\n\t\treverse_proxy setup-site:4500\n\t}\n\thandle {\n\t\tredir %s\n\t}\n}\n' "$1" "$2" "$to"
-}
-if [ "$DOMAIN" != "setup.chloeeai.co" ]; then
-  if [ "$ADMIN_DOMAIN" = "setup.chloeeai.co" ]; then
-    site_block setup.chloeeai.co "/api/* /oauth/broker/* /healthz $ADMIN_PATHS" >> /opt/twin/sites/setupsite.caddy
-  else
-    site_block setup.chloeeai.co "/api/* /oauth/broker/* /healthz" >> /opt/twin/sites/setupsite.caddy
-  fi
+# Validate the replacement alongside the complete shared Caddy config (including its other sites).
+# Restore the prior site file and keep the running proxy configuration if validation/reload fails.
+CADDY_SITE=/opt/twin/sites/setupsite.caddy
+CADDY_PRIOR=$(mktemp)
+if [ -f "$CADDY_SITE" ]; then cp -p "$CADDY_SITE" "$CADDY_PRIOR"; HAD_CADDY_SITE=1; else HAD_CADDY_SITE=0; fi
+mv setupsite.caddy.new "$CADDY_SITE"
+if ! docker exec twin-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile ||
+   ! docker exec twin-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+  if [ "$HAD_CADDY_SITE" = 1 ]; then cp -p "$CADDY_PRIOR" "$CADDY_SITE"; else rm -f "$CADDY_SITE"; fi
+  rm -f "$CADDY_PRIOR"
+  echo "Caddy rejected the replacement setup-site config; the prior file is restored." >&2
+  exit 1
 fi
-if [ "$ADMIN_DOMAIN" != "$DOMAIN" ] && [ "$ADMIN_DOMAIN" != "setup.chloeeai.co" ]; then
-  site_block "$ADMIN_DOMAIN" "/oauth/broker/* $ADMIN_PATHS" "https://$ADMIN_DOMAIN/admin 302" >> /opt/twin/sites/setupsite.caddy
-fi
-docker exec twin-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+rm -f "$CADDY_PRIOR"
 
 # Nightly backup of site.db (SQLite VACUUM INTO, safe while running) to S3. The copies hold
 # buyers' encrypted keys; SETUP_SECRET_KEY lives only in SSM, never next to them.

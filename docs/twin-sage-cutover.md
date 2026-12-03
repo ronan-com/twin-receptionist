@@ -6,6 +6,25 @@ Run one master admin on the existing Sage AWS service in Sydney, initially at `h
 
 The installer and current Sage SQLite volume stay in place. Copy and verify the Twin records needed for the merger in staging before any production write. Existing sites, private links, buyer access, installations, sync identities, settings, provider authorisations, calls, bookings and buyer-owned databases stay in place. Preserve both support views, health and sync, alerts and logs, per-agency push updates and current auto-update choices.
 
+## Canonical origin and existing hostname compatibility
+
+The admin-only alias is not a buyer portal origin: requests outside the existing admin/OAuth paths there redirect to `/admin`. The reviewed future setup-site deployment should use `DOMAIN=setup.sageai.agency` so `SITE_URL` and the canonical Caddy site serve both `/admin` and `/buyer` (with the respective feature flags and session checks). Do not simply enable a buyer flag on the admin-only routing alias.
+
+Before any authorized staging or release, identify the current generic setup hostname from the approved active site configuration and DNS, verify its previous API callers and private wizard links, and retain that hostname, its DNS, HTTPS and the existing SQLite volume. Pass the confirmed previous generic hostname as `LEGACY_SETUP_DOMAIN` when changing the canonical hostname. Its Caddy site shares the direct backend route, not a redirect, so historical API POSTs and private setup paths keep their host, URI and method; the existing dedicated Chloee provider/broker alias and the default admin alias continue their established behavior. A legacy host equal to the canonical host is deduplicated; a conflicting dedicated alias is refused. Do not guess a host or register a new alias merely to run a fixture.
+
+Offline rehearsal, from the repository root (the previous hostname in this example is fictional):
+
+```sh
+bash download-site/test/setupsite-caddy.sh
+# On an isolated machine with the deployment's actual Caddy version:
+CADDY_BIN=caddy bash download-site/test/setupsite-caddy.sh
+bash download-site/deploy/aws/render-setupsite-caddy.sh setup.sageai.agency '' previous.example.com
+```
+
+The canonical and optional legacy site route retains the default `128KB` request limit except for exact POSTs to `/admin/training/add` (2 MiB video plus 32 KiB form overhead) and `/admin/sales-packages` or `/buyer/packages` (256 KiB URL-encoded forms); authentication, origin/CSRF checks and application body limits still apply. Before acceptance, validate the full isolated Caddy configuration (including other sites and duplicate hostname conflicts), verify a controlled authenticated training upload and long offer form, check ordinary request limits and buyer/admin paths, and rehearse historical API and wizard compatibility with controlled data. The routing renderer does not authorize production deployment, DNS changes or a shared agency-bundle publication.
+
+Record the previous canonical and alias configuration and deployment image for rollback before any approved change. Keep `BUNDLE` unset for an installer-only rollout. If the replacement Caddy config fails validation/reload, the deployment restores its prior site file; that does not roll back the setup-site container or its `SITE_URL`, so use the separately rehearsed release switch-back and restore the recorded routing settings without overwriting newer customer data.
+
 ## Source recovery milestone
 
 The setup site's running image matches the previously published installer source plus the recovered `server.ts` route and `twin-portal.ts` adapter for the existing Twin onboarding bridge. Those two files were checked against the running AWS container. They preserve the current handoff and do not migrate customer data. This is baseline source recovery, not the unified master-admin implementation or approval to deploy it.

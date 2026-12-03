@@ -21,7 +21,6 @@ DOMAIN=$(printf %s "$DOMAIN" | tr 'A-Z' 'a-z')
 DRY=${DRY_RUN:-0}
 R=${AWS_REGION:-ap-southeast-2}; P=twinrecep
 SITE=$(cd "$(dirname "$0")/../.." && pwd)        # download-site/
-REPO=$(cd "$SITE/.." && pwd)
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
@@ -68,12 +67,7 @@ done
 true
 
 # ---- the site, with the how-tos and welcome email inside it ----
-mkdir -p "$TMP/stage"
-tar -C "$SITE" -cf - --exclude=./data --exclude=./out --exclude=./test --exclude=./test-shots --exclude=./mock --exclude=node_modules \
-  --exclude=./deploy/.env --exclude=./deploy/incoming --exclude='*.log' . | tar -C "$TMP/stage" -xf -
-mkdir -p "$TMP/stage/content"
-cp -r "$REPO/handoff-content/providers" "$TMP/stage/content/"
-cp "$REPO/handoff-content/welcome-email.md" "$TMP/stage/content/"
+bash "$SITE/deploy/aws/stage-source.sh" "$TMP/stage"
 tar -czf "$TMP/site.tgz" -C "$TMP/stage" .
 say "bundle: $(du -h "$TMP/site.tgz" | cut -f1) ($(ls "$TMP/stage/content/providers" | wc -l) how-tos)"
 aws_ s3 cp --only-show-errors "$TMP/site.tgz" "s3://$BUCKET/bundles/setupsite-$STAMP.tgz"

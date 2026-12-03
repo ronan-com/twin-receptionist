@@ -3,8 +3,8 @@
 FROM oven/bun:1.4.0
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4500 DATA_DIR=/data TRUST_PROXY=1
-COPY package.json ./
-RUN bun install --production
+COPY package.json bun.lock ./
+RUN bun install --production --frozen-lockfile
 # The app code and public/; content/ too if you copied the how-tos in (see README).
 COPY . .
 RUN mkdir -p /data /incoming && chown bun:bun /data

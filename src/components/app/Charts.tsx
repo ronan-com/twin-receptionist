@@ -126,21 +126,21 @@ export function ChartCard({
   );
 }
 
-export function CallVolumeChart({ data }: { data: DailyPoint[] }) {
+export function CallVolumeChart({ data, primaryColor = CHART_COLORS.indigo, secondaryColor = HUE_HEX.cyan, singleDay = false }: { data: DailyPoint[]; primaryColor?: string; secondaryColor?: string; singleDay?: boolean }) {
   const g = useGradId();
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={data} margin={{ top: 12, right: 8, left: -18, bottom: 0 }}>
         <defs>
-          <Fade id={`${g}-vol`} color={CHART_COLORS.indigo} from={0.3} />
-          <Fade id={`${g}-ans`} color={HUE_HEX.cyan} from={0.24} />
+          <Fade id={`${g}-vol`} color={primaryColor} from={0.3} />
+          <Fade id={`${g}-ans`} color={secondaryColor} from={0.24} />
         </defs>
         <CartesianGrid {...GRID} />
         <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
         <YAxis tick={AXIS} tickLine={false} axisLine={false} allowDecimals={false} width={40} />
         <Tooltip content={<ChartTip />} cursor={{ stroke: CHART_COLORS.hairline }} />
-        <Area type="monotone" dataKey="total" name="Calls" stroke={CHART_COLORS.indigo} strokeWidth={2.2} fill={`url(#${g}-vol)`} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
-        <Area type="monotone" dataKey="answered" name="Answered" stroke={HUE_HEX.cyan} strokeWidth={1.8} fill={`url(#${g}-ans)`} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
+        <Area type="monotone" dataKey="total" name="Calls" stroke={primaryColor} strokeWidth={2.2} dot={singleDay ? { r: 4 } : false} fill={`url(#${g}-vol)`} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
+        <Area type="monotone" dataKey="answered" name="Answered" stroke={secondaryColor} strokeWidth={1.8} dot={singleDay ? { r: 3 } : false} fill={`url(#${g}-ans)`} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
       </AreaChart>
     </ResponsiveContainer>
   );

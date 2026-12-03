@@ -52,12 +52,12 @@ export interface NavItem {
 }
 
 /**
- * Five top-level destinations for a business owner. Older URLs still work: the
- * receptionist, knowledge, numbers, automations, reports, team and connected apps
- * are sections of Settings (and link back to it); follow-ups are in Contacts.
+ * Main destinations for a business owner. The receptionist has a direct entry;
+ * knowledge, numbers, automations, reports, team and connected apps remain in Settings.
  */
 export const CLIENT_NAV: NavItem[] = [
   { to: "/app", label: "Home", icon: Home, exact: true },
+  { to: "/app/receptionist", label: "Receptionist", icon: Bot },
   { to: "/app/inbox", label: "Inbox", icon: Inbox, match: ["/app/calls"] },
   { to: "/app/calendar", label: "Calendar", icon: CalendarDays, match: ["/app/bookings"] },
   { to: "/app/contacts", label: "Contacts", icon: Users, match: ["/app/leads"] },
@@ -65,7 +65,7 @@ export const CLIENT_NAV: NavItem[] = [
     to: "/app/settings",
     label: "Settings",
     icon: Settings,
-    match: ["/app/how-it-works", "/app/receptionist", "/app/knowledge", "/app/phone-numbers", "/app/automations", "/app/analytics", "/app/team", "/app/integrations"],
+    match: ["/app/how-it-works", "/app/knowledge", "/app/phone-numbers", "/app/automations", "/app/analytics", "/app/team", "/app/integrations"],
   },
 ];
 
@@ -112,10 +112,12 @@ export const AGENCY_NAV: NavItem[] = [
   { to: "/admin/clients", label: "Customers", icon: Building2 },
   { to: "/admin/receptionists", label: "Receptionists", icon: Bot, match: ["/admin/voices"] },
   { to: "/admin/calls", label: "Calls & bookings", icon: PhoneCall },
-  { to: "/admin/billing", label: "Payments", icon: CreditCard },
+  { to: "/admin/phone-numbers", label: "Phone numbers", icon: Phone, match: ["/admin/number-requests"] },
+  { to: "/admin/connections", label: "Connected accounts", icon: Plug, match: ["/admin/integrations"] },
+  { to: "/admin/billing", label: "Billing", icon: CreditCard },
   {
     to: "/admin/tutorials", label: "Help", icon: LifeBuoy,
-    match: ["/admin/support-requests", "/admin/settings", "/admin/connections", "/admin/integrations", "/admin/phone-numbers", "/admin/number-requests", "/admin/branding", "/admin/usage", "/admin/system", "/admin/audit"],
+    match: ["/admin/support-requests", "/admin/settings", "/admin/branding", "/admin/usage", "/admin/system", "/admin/audit"],
   },
 ];
 

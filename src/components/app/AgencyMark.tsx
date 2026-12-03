@@ -10,7 +10,8 @@ import { brandVars } from "./WorkspaceBrand";
 /** The agency's own logo, name and colours on its admin console. */
 export function AgencyMark({ to }: { to: string }) {
   const ws = useWorkspace();
-  const name = NEUTRAL_DASHBOARD ? ws.org?.name || PRODUCT : PRODUCT;
+  const isAgency = ws.session?.console === "agency" || Boolean(ws.viewing && !ws.viewing.client);
+  const name = isAgency || NEUTRAL_DASHBOARD ? ws.org?.name || PRODUCT : PRODUCT;
   const look = useQuery({ queryKey: ["console", "brand"], queryFn: brandApi.get, retry: false }).data;
   useEffect(() => {
     const root = document.documentElement;

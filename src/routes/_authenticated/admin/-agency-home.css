@@ -1,0 +1,40 @@
+.agency-command { display: grid; gap: clamp(16px, 2.3vw, 30px); }
+.agency-command-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: clamp(18px, 3.3vw, 36px); border: 1px solid var(--hairline); border-radius: 18px; background: linear-gradient(126deg, color-mix(in srgb, var(--indigo) 9%, var(--card)), var(--card) 68%); }
+.agency-command-header > div { min-width: 0; }
+.agency-command-header h1 { color: var(--ink); font-weight: 680; font-size: clamp(30px, 4vw, 48px); line-height: 1.04; letter-spacing: -.048em; margin-bottom: 10px; text-wrap: balance; }
+.agency-command-header p { font-size: 14px; color: var(--ink-muted); }
+.agency-command-header .agency-command-kicker { color: var(--primary-ink); font-size: 13px; font-weight: 700; margin-bottom: 7px; }
+.agency-command-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.agency-command-controls > a { display: grid; grid-template-columns: 18px minmax(0,1fr) 14px; align-items: center; gap: 8px; border: 1px solid var(--hairline); border-radius: 12px; padding: 11px; min-height: 58px; background: var(--card); color: var(--ink); }
+.agency-command-controls strong,.agency-command-controls small { display: block; line-height: 1.35; }
+.agency-command-controls strong { font-size: 13px; }
+.agency-command-controls small { font-size: 11px; color: var(--ink-muted); margin-top: 3px; }
+.agency-command-controls svg { width: 100%; color: var(--primary-ink); }
+.agency-command-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.agency-command-section-head h2 { font-size: 19px; font-weight: 650; color: var(--ink); }
+.agency-command-section-head span { color: var(--ink-muted); font-size: 12px; }
+.agency-command-activity { display: grid; gap: 10px; min-width: 0; }
+.agency-command-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.agency-command-metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; padding: clamp(10px, 2vw, 16px); color: var(--ink); }
+.agency-command-metric svg { width: 18px; height: 18px; color: var(--primary-ink); grid-column: 2; grid-row: 1; }
+.agency-command-metric span { grid-column: 1; grid-row: 1; color: var(--ink-muted); font-size: 12px; align-self: center; }
+.agency-command-metric strong { font-weight: 660; font-size: clamp(23px, 3vw, 34px); line-height: 1.05; letter-spacing: -.035em; }
+.agency-command-chart { min-width: 0; }
+.agency-command-feeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.agency-command-feed-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 9px; width: 100%; min-height: 52px; padding: 9px 13px; text-align: left; }
+.agency-command-feed-row strong,.agency-command-feed-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agency-command-feed-row strong { color: var(--ink); font-size: 13px; }
+.agency-command-feed-row small { color: var(--ink-muted); font-size: 11px; }
+.agency-command-row-icon { display: grid; place-items: center; width: 34px; height: 34px; background: color-mix(in srgb,var(--indigo) 12%,var(--card)); color: var(--primary-ink); border-radius: 10px; }
+.agency-command-row-icon svg { width: 15px; height: 15px; }
+.agency-command :is(a,button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.agency-command-controls > a:hover,.agency-command-metric:hover { border-color: color-mix(in srgb,var(--indigo) 45%,var(--hairline)); }
+@media (max-width: 800px) {
+  .agency-command-controls { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 560px) {
+  .agency-command-header { flex-direction: column; align-items: flex-start; }
+  .agency-command-feeds { grid-template-columns: minmax(0,1fr); }
+  .agency-command-metric { grid-template-columns: minmax(0,1fr); }
+  .agency-command-metric svg,.agency-command-metric span { grid-column: auto; grid-row: auto; }
+}

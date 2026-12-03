@@ -25,14 +25,14 @@ export const Route = createFileRoute("/_authenticated/admin/")({
   component: AdminHome,
 });
 
-// Home is short. The full charts and tables are one tap away under "More numbers".
+// Keep detailed reporting reachable after the overview, without burying the core activity.
 function AdminHome() {
   const [more, setMore] = useState(false);
   return (
     <div className="space-y-6">
       <Home />
       <details className="panel px-4 py-3" onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary className="cursor-pointer text-[14px] font-semibold text-ink">More numbers</summary>
+        <summary className="cursor-pointer text-[14px] font-semibold text-ink">Detailed reports</summary>
         {more ? <div className="mt-4"><AdminOverview /></div> : null}
       </details>
     </div>

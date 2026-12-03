@@ -1,8 +1,11 @@
 import type { Agency, TelnyxSettings } from "../src/lib/shared";
-import { AuthError, createInvite, emailOf, requireRole, textOf, type Ctx } from "./accounts";
+import { AuthError, createInvite, emailOf, requireRole, singleAgency, textOf, type Ctx } from "./accounts";
 import { iso, sql } from "./db";
+import { platformHomeOrg } from "./deletion";
+import { newAgencyUsesPlatform } from "./phoneAccount";
 import { ValidationError } from "./prompt";
 import { forgetKey, telnyx } from "./telnyx";
+import { accountMode, asProvider, installProvider, providerOfOrg } from "./voice/config";
 
 // Agencies are orgs the platform team sets up. An agency brings its own Telnyx
 // account (its API key, kept sealed), its own clients and its own people.
@@ -10,11 +13,19 @@ import { forgetKey, telnyx } from "./telnyx";
 // ---- The agency's own Telnyx account (Settings) ----
 
 export async function telnyxSettings(ctx: Ctx): Promise<TelnyxSettings> {
+  const provider = await providerOfOrg(ctx.org!.id);
+  // Vapi has no balance to show (its credit lives in the Vapi dashboard).
+  if (provider === "vapi") {
+    const [v] = await sql`select vapi_key_last4 from orgs where id = ${ctx.org!.id}`;
+    return { provider, mode: await accountMode(ctx.org!.id, "vapi"), last4: v?.vapi_key_last4 ?? "", balance: null };
+  }
   const [o] = await sql`select telnyx_key is not null as own, telnyx_key_last4, platform_telnyx from orgs where id = ${ctx.org!.id}`;
   const mode = o?.own ? "own" : o?.platform_telnyx ? "platform" : "none";
   let balance: TelnyxSettings["balance"] = null;
   // Their own money is theirs to see; the platform's balance is only for the platform team.
-  if (mode === "own" || (mode === "platform" && ctx.user.platformAdmin)) {
+  // With SINGLE_AGENCY the server's key is the agency's own: its owners and admins see it.
+  const ownsServerKey = singleAgency() && (ctx.role === "owner" || ctx.role === "admin");
+  if (mode === "own" || (mode === "platform" && (ctx.user.platformAdmin || ownsServerKey))) {
     const res = await telnyx<{ data?: any }>("GET", "/balance").catch(() => null);
     if (res) balance = { amount: Number(res.data?.available_credit ?? res.data?.balance ?? 0), currency: res.data?.currency ?? "USD" };
   }
@@ -35,7 +46,7 @@ function onlyPlatform(ctx: Ctx): void {
 export async function listAgencies(ctx: Ctx): Promise<Agency[]> {
   onlyPlatform(ctx);
   const orgs = await sql`
-    select o.id, o.name, o.created_at, o.platform_telnyx, o.suspended_at, o.sandbox, o.telnyx_key is not null as own,
+    select o.id, o.name, o.created_at, o.platform_telnyx, o.suspended_at, o.sandbox, (o.telnyx_key is not null or o.vapi_key is not null) as own, o.voice_provider,
       (select count(*)::int from memberships m where m.org_id = o.id and m.role <> 'customer') as members,
       (select count(*)::int from clients c where c.org_id = o.id) as clients,
       coalesce((select array_agg(u.email order by u.email) from memberships m join users u on u.id = m.user_id
@@ -45,8 +56,10 @@ export async function listAgencies(ctx: Ctx): Promise<Agency[]> {
       (select count(distinct a.user_id)::int from client_access a join clients c on c.id = a.client_id where c.org_id = o.id) as customers,
       (select count(*)::int from clients c where c.org_id = o.id and jsonb_array_length(coalesce(c.data->'phoneNumbers', '[]'::jsonb)) > 0) as with_numbers
     from orgs o order by o.created_at desc`;
+  const home = await platformHomeOrg();
   return orgs.map((o: any) => ({
     id: o.id,
+    home: o.id === home,
     name: o.name,
     createdAt: iso(o.created_at),
     members: o.members,
@@ -54,6 +67,7 @@ export async function listAgencies(ctx: Ctx): Promise<Agency[]> {
     owners: o.owners,
     pendingInvites: o.pending,
     telnyx: o.own ? "own" : o.platform_telnyx ? "platform" : "none",
+    provider: asProvider(o.voice_provider ?? installProvider()),
     platformTelnyx: o.platform_telnyx,
     suspended: Boolean(o.suspended_at),
     customers: o.customers,
@@ -64,9 +78,21 @@ export async function listAgencies(ctx: Ctx): Promise<Agency[]> {
 
 // Step into an agency (or one business's customer view) from the master admin. Read-only.
 export async function viewAs(ctx: Ctx, input: any): Promise<void> {
-  onlyPlatform(ctx);
   const orgId = String(input?.orgId ?? "");
   const clientId = input?.clientId ? String(input.clientId) : null;
+  if (ctx.viewing?.support) {
+    if (ctx.viewing.scopedClient) throw new AuthError("This link is only for one business.", 403);
+    // The setup provider's support person: one of this agency's businesses at a time, never another agency.
+    if (!clientId) throw new AuthError("Choose one of the businesses to view.", 403);
+    if (orgId !== ctx.org?.id) throw new AuthError("That business isn't in this agency.", 403);
+  } else if (!ctx.user.platformAdmin) {
+    // Agency owners and admins may see one of their own clients' workspaces (read-only),
+    // never another agency and never an agency-level view.
+    if (ctx.viewing) throw new AuthError("Exit the current view first.", 403);
+    requireRole(ctx, "admin");
+    if (!clientId) throw new AuthError("Choose one of your clients to view.", 403);
+    if (orgId !== ctx.org?.id) throw new AuthError("That client isn't in your agency.", 403);
+  }
   if (!/^[a-f0-9-]{36}$/.test(orgId) || (clientId && !/^[a-f0-9-]{36}$/.test(clientId))) throw new ValidationError("Unknown agency.");
   const [o] = await sql`select 1 from orgs where id = ${orgId}`;
   if (!o) throw new ValidationError("Unknown agency.");
@@ -78,6 +104,7 @@ export async function viewAs(ctx: Ctx, input: any): Promise<void> {
 }
 
 export async function exitView(ctx: Ctx): Promise<void> {
+  if (ctx.viewing?.support && ctx.viewing.scopedClient) throw new AuthError("This link is only for one business.", 403);
   await sql`update sessions set view_org_id = null, view_client_id = null where token_hash = ${ctx.tokenHash}`;
 }
 
@@ -88,7 +115,7 @@ export async function createAgency(ctx: Ctx, input: any, base: string): Promise<
   if (!name) throw new ValidationError("Give the agency a name.");
   const email = emailOf(input?.ownerEmail);
   const id = crypto.randomUUID();
-  await sql`insert into orgs (id, name, platform_telnyx, created_by) values (${id}, ${name}, true, ${ctx.user.id})`;
+  await sql`insert into orgs (id, name, platform_telnyx, created_by) values (${id}, ${name}, ${newAgencyUsesPlatform()}, ${ctx.user.id})`;
   return createInvite(id, name, email, "owner", ctx.user, base);
 }
 

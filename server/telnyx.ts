@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sql } from "./db";
 import { unseal } from "./secrets";
+import { telnyxProblem } from "./telnyxProblem";
 
 const BASE = "https://api.telnyx.com/v2";
 
@@ -12,6 +13,8 @@ const scope = new AsyncLocalStorage<{ orgId: string | null }>();
 
 export const runAsOrg = <T>(orgId: string | null, fn: () => T): T => scope.run({ orgId }, fn);
 export const enterOrg = (orgId: string | null): void => scope.enterWith({ orgId });
+/** The org the current work runs for (null: the install itself). Used by every voice engine. */
+export const currentOrg = (): string | null => scope.getStore()?.orgId ?? null;
 
 const keyCache = new Map<string, { key: string; at: number }>();
 export const forgetKey = (orgId: string) => keyCache.delete(orgId);
@@ -27,7 +30,7 @@ async function keyFor(orgId: string | null): Promise<string> {
   const [o] = await sql`select telnyx_key, platform_telnyx from orgs where id = ${orgId}`;
   const key = o?.telnyx_key ? unseal(o.telnyx_key) : o?.platform_telnyx ? platform : "";
   if (!key) {
-    throw new TelnyxError(400, "This account isn't set up for calls yet. Contact the platform team.");
+    throw new TelnyxError(400, "This account has no phone account connected yet. Connect one in Setup (or Connections), or contact the platform team.");
   }
   keyCache.set(orgId, { key, at: Date.now() });
   return key;
@@ -76,7 +79,7 @@ export async function telnyx<T = any>(method: string, path: string, body?: unkno
   if (!res.ok) {
     const first = json?.errors?.[0];
     const detail = first?.detail || first?.title || text.slice(0, 200) || res.statusText;
-    throw new TelnyxError(res.status, `The phone service said: ${detail}`);
+    throw new TelnyxError(res.status, telnyxProblem(detail));
   }
   return json as T;
 }

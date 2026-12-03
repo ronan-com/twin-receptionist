@@ -1,0 +1,34 @@
+# Dropped into /opt/twin/sites/setupsite.caddy by remote-deploy.sh (__DOMAIN__ is replaced).
+# The main Caddy gets the https certificate for it automatically.
+__DOMAIN__ {
+	encode zstd gzip
+	# Forms and heartbeats are small.
+	request_body {
+		max_size 128KB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy setup-site:4500
+}
+
+# A buyer's own setup-link domain (setup.theirdomain.com, a CNAME to __DOMAIN__): any name the setup site says is
+# registered to a buyer gets its https certificate on first use, and nothing else does. This needs the global option
+#   on_demand_tls { ask http://setup-site:4500/api/tls-allowed }
+# at the top of /opt/twin/Caddyfile (deploy/Caddyfile has it; remote-deploy.sh runs ensure-ondemand-tls.sh to add it to a
+# server that doesn't have it yet). The explicit sites above and in /opt/twin/sites always win over this catch-all.
+https:// {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	request_body {
+		max_size 128KB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy setup-site:4500
+}

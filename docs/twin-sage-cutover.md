@@ -1,0 +1,103 @@
+# Twin and Sage: AWS master admin cutover
+
+## Production target
+
+Run one master admin on the existing Sage AWS service in Sydney, initially at `https://setup.sageai.agency/admin`. Both operators use individual logins. This service owns the master admin and its backend. The separate Twin AppDeploy owner console is transitional, not a runtime dependency for the finished master admin. Work Server is for development and testing. Build the production release from reviewed GitHub `main`.
+
+The installer and current Sage SQLite volume stay in place. Copy and verify the Twin records needed for the merger in staging before any production write. Existing sites, private links, buyer access, installations, sync identities, settings, provider authorisations, calls, bookings and buyer-owned databases stay in place. Preserve both support views, health and sync, alerts and logs, per-agency push updates and current auto-update choices.
+
+## Source recovery milestone
+
+The setup site's running image matches the previously published installer source plus the recovered `server.ts` route and `twin-portal.ts` adapter for the existing Twin onboarding bridge. Those two files were checked against the running AWS container. They preserve the current handoff and do not migrate customer data. This is baseline source recovery, not the unified master-admin implementation or approval to deploy it.
+
+The default branch was an ancestor of the existing agency release line but did not contain the installer tree. This draft brings the release baseline under review; it is not a request to deploy an agency-dashboard bundle or enable a shared update channel.
+
+## Work Server prototype
+
+- `UNIFIED_LAUNCH_PLANNING=1` enables website, assigned domain and launch status on the existing AWS agency screen. It never publishes a website, changes DNS, connects a provider or sends a buyer email. It is off by default. The read-only reconciler takes stable IDs and refuses ambiguous links.
+- The client-only support contract is tested with a single-agency PostgreSQL fixture. The setup-site candidate refuses client-only access unless the agency confirms that the grant is bound to the requested client. Older agency builds remain compatible with the separate agency-level support action, subject to their existing support controls; they cannot offer client-only support until upgraded. The candidate shows a clear compatibility notice instead of returning an unscoped link. Existing production is untouched; a shared package publish is not a pilot.
+- `ROLLBACK_BASELINE=/path/to/isolated/baseline bun scripts/rehearse-console-rollback.ts` (from download-site) exercises the new and old installer builds against one synthetic SQLite workspace. It tests the snapshot separately and switches executable builds without reverting data. Full production recovery and existing invitation continuity are still release gates.
+- The Stage 1 importer below handles a supplied inventory. The authoritative export, buyer sign-in and invitation continuity remain cutover gates.
+
+## Gates before cutting over
+
+1. Identify and reconcile every existing agency and pending buyer, using existing stable mappings. Account for offline or unlinked records explicitly. Fail closed on uncertain matches; no matching or merging by a name or email alone.
+2. Rehearse the new buyer flow and compatibility for existing invitations and sign-in on test data. Prove both support views enforce current permissions, including client-only support access. Check health, connections, alerts, logs, and update controls against the current admin.
+3. Back up the installer data and deployable release. Prove restoration in isolation and prove switching back to the last working AWS release without overwriting newer customer data. Keep the existing listeners and support connections working during the switch.
+4. Test a non-customer workspace first. If a live pilot is needed, use only the named agency and an isolated update; do not publish to the shared auto-update channel. Verify a live call and booking before and after the pilot.
+5. Only when all gates pass, cut over the AWS master admin and retire the AppDeploy owner console. Keep existing buyer links valid or provide a tested compatibility path. Multiple front-end dashboards for one client and the separate billing pull request are outside this merge.
+
+## Stage 1 candidate
+
+The ThinkCentre passed 747 agency tests and 59 setup-site tests with planning on and off for round 2 and confirmed both earlier importer fixes. Round 3 still needs the installer typecheck, suites and rollback rehearsal there. No Stage 1 inventory or deployment has been applied to production.
+
+### Owner console
+
+With `UNIFIED_LAUNCH_PLANNING=1`, create a real agency on `/admin` with the owner's details, agency name, public brand, domain and website. Website and domain can stay pending. Submitting the same create form again returns the original agency. Creating the agency, prefill, launch plan and form receipt share one SQLite transaction. Sending the invitation is a separate operator action using the existing preview.
+
+The list and agency overview show the Sage invitation, setup step, public website, domain, installation evidence, latest stored check-in, Twin link and one next action. Imported Twin status and invitation state have their own labels. Setup, support, health, updates, alerts, tickets and logs continue through the existing Sage controls. A plan edit saves brand and planning details together. A stale browser form asks the operator to review the current values. The wizard uses the assigned brand on the owner details step and suggests the launch domain in the domain form. The owner still confirms their details and authorises their own providers.
+
+### Operator sign-in and history
+
+Keep both authorised addresses in `ADMIN_EMAILS`. Each operator signs in with a one-time link, opens **Settings**, and saves a personal password. The existing emailed recovery link and server-side `bun admin.ts admin-link <authorised-email>` both work. Password enrollment requires that link session and the session's form token. A shared-password session alone cannot set a password. The candidate stores an Argon2id hash per address in `admin_operator_passwords`. The link proof is consumed on save. The operator stays signed in and their other sessions end.
+
+While planning is enabled, an enrolled operator signs in with their personal password or a new email link. An operator awaiting enrollment can still use the configured shared password or a link. During that transition the shared credential can identify any unenrolled address. Enroll both operators and verify recovery for both in staging before relying on individual attribution. Turning the flag off restores the original shared-password and link behaviour. On re-enable, an enrolled operator's individually verified session survives until logout or expiry. Presenting a session issued while planning was off ends that session and requires a fresh sign-in.
+
+After an authenticated admin action passes form protection, the handler records its result in `admin_action_results`. The agency overview shows up to 30 recent results with the operator, action, outcome and UTC time. Fleet and account actions have no agency when none applies. The log keeps fixed action names and agency identifiers. Form values, response bodies and private URLs are excluded. A queued install or update records the outcome of the request. The later install and check-in screens provide completion evidence. A failed log write leaves a gap and emits a server diagnostic. Earlier attempt-only rows, if present in a staging database, have no known outcome.
+
+### Twin inventory
+
+Use an authorised private export, on an isolated copy of the existing installer database. The importer reads a JSON object with `buyers` and optional `reviewedLinks`. Each buyer requires a Twin UUID. The remaining fields are optional. This example is synthetic.
+
+```json
+{
+  "buyers": [
+    {
+      "id": "aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa",
+      "brand": "Example Agency",
+      "domain": "agency.example.test",
+      "website": "https://agency.example.test/",
+      "status": "in setup",
+      "invitationState": "accepted"
+    }
+  ],
+  "reviewedLinks": [
+    { "portalId": "aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa", "sageId": 1 }
+  ]
+}
+```
+
+From `download-site/`, the first command opens the database read-only. The second is the explicit apply form for a staging rehearsal.
+
+```sh
+UNIFIED_LAUNCH_PLANNING=1 bun launch-import.ts /path/to/staging/site.db /path/to/private/inventory.json
+UNIFIED_LAUNCH_PLANNING=1 bun launch-import.ts /path/to/staging/site.db /path/to/private/inventory.json --apply
+```
+
+The importer also accepts the reference portal's `brand.name`, `brand.domain`, `websiteUrl` and `inviteState` fields. Supply verified status and invitation labels from the inventory. Omitted or null fields preserve earlier source values. An empty string explicitly clears that source field. The import only copies the listed planning fields. Treat the input and report as private. A complete, supported v37 export and the meaning of its states still need owner verification.
+
+- `matched` lists existing and reviewed one-to-one stable links. Case variants of a Twin UUID identify the same buyer. An existing mapping retains its stored spelling and original agency ID.
+- `unmatchedTwin` and `unmatchedSage` identify unlinked records. Apply holds unmatched Twin records in `twin_launch_buyers`. They appear under **Needs review** on the admin list. To resolve one, verify the stable IDs and supply a reviewed pair in a subsequent run.
+- `invalid` gives the one-based buyer row, its Twin UUID when valid, and a validation reason. A brand can contain up to 60 characters on one line. Dry run and apply skip every copy of an invalid buyer, preserving its existing metadata and mappings. Other valid buyers can proceed. A long brand already stored by an earlier candidate is flagged on the linked agency for correction and excluded from wizard prefill.
+- `ambiguous` identifies the affected IDs and reason, including duplicate IDs, conflicting links, missing inventory, and links to demo or revoked agencies. Those records are skipped. Independent valid records can still apply. Inspect this list even when the command exits successfully.
+- `offline` means an active Sage agency has no stored sync snapshot. It is not a reachability check.
+- `applied` counts new mappings and `saved` counts inserted or changed Twin source rows. Both are zero on dry run. Apply reconciles again inside one immediate transaction. Identical input produces zero additional changes. An invalid document or malformed reviewed link rejects the batch. A database write failure rolls back the transaction.
+
+Each field an operator changes in Sage takes precedence over the Twin default, including a field they clear. Untouched fields continue to follow the source. Confirming publication also retains the website URL that was confirmed. Plans saved by earlier versions keep their recorded values. While the flag is on, the legacy bridge defers new provisioning for held inventory records until their mapping is reviewed. Importing does not create or rename an agency, send mail, change DNS, modify invitations, or replace Sage setup, sync or provider data. A Twin invitation label is historical metadata. Its bearer token and identity stay in the original system.
+
+### Verification and remaining gates
+
+The flag defaults off. An installation that has always run with it off creates no Stage 1 tables. Previously created additive tables remain on disk when the flag is switched off. The new fixtures cover both operator accounts, email-link-only configuration, rollback to shared sign-in, action failures, importer and plan transaction rollback, conflict isolation, repeat runs and before/after comparisons on a synthetic Sage database.
+
+An enabled bridge answers a held buyer's verified claim with HTTP 409, code `needs_review` and `retryable: false`. Further claims for the same UUID stay on hold until review. The flag-off and older bridges use their original case-sensitive lookup and cannot enforce inventory holds. Resolve held IDs and verify the exact spelling used by Twin before resuming provisioning during a rollback. The existing mapping's foreign key protects linked agencies from deletion. Operators can revoke their setup link.
+
+For the round 3 comparison on the ThinkCentre, run `COMPARE_FLAG_OFF=1 ROLLBACK_BASELINE=/path/to/77bcf55/download-site bun scripts/rehearse-console-rollback.ts` from `download-site/`. The fixture compares the list, agency overview, assisted setup and settings pages, ignoring inter-tag whitespace and the live polling timestamp. It exercises the older installer deleting an unlinked agency and signing out on the newer database, then switches back and checks session access, imported metadata, agency identities and foreign keys.
+
+Claude Code should run the installer typecheck and full installer suite on the ThinkCentre, including the new isolated flag-on, flag-off and link-only configurations. Run the 390px browser fixture from `download-site/` with `node test/stage-one-phone.mjs` and a local Chromium (`CHROMIUM_PATH` can select its executable). It creates an agency, compares the list with the record, and opens the invitation preview. Rehearse the two operator enrollments and an import against an authorised staging copy. Live buyer reconciliation, invitation and buyer sign-in continuity, the real backup restore, version-specific support checks and cutover approval remain outstanding.
+
+
+### Joined candidate verification — 3 December 2026
+
+Tested only on the ThinkCentre with fictional agencies and temporary SQLite/PostgreSQL data. Both TypeScript checks and the production build passed; the agency suite passed 748 tests and the setup-site suite passed 61 tests in each of the both-flags-on and both-flags-off configurations (zero failures). The separate 390px Chromium master-admin and buyer-portal fixtures passed. The real cross-origin HTTPS browser fixture passed with a secure native owner session, using loopback TLS origins and an in-memory mailbox/backchannel. The server rollback fixture against release 1.0.30 passed. Installer switch-back against 77bcf55, flag-off page comparison, and a separate restored synthetic snapshot all passed. Client-only support now fails closed for older agency versions.
+
+These results are not production acceptance. Verify the authoritative Twin inventory and original invitation continuity, real email/provider delivery on an approved non-customer staging installation, restore an authorized production backup into isolation, and complete operator/repository release gates before proposing any cutover. No live agency, release, GitHub branch or production database was changed.

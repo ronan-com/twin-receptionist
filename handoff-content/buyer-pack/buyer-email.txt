@@ -1,0 +1,64 @@
+Subject: Your Chloe agency is ready to set up
+
+Hi [BUYER NAME],
+
+Welcome to Chloe, your AI receptionist and tour-booking agency for childcare centres. Each centre you sign up becomes a client with its own receptionist.
+
+WHAT YOU GET
+- Your own agency dashboard, under your brand name, logo and colour. It is live at the https address Railway gives it (it ends in .up.railway.app). You can put it on your own domain, app.[THEIR DOMAIN], whenever you like.
+- A receptionist for each centre. It answers routine parent questions, books centre tours into the centre's calendar, puts urgent calls through to staff and takes callback requests.
+- A login for each centre's staff, so they see only their own calls, bookings and callbacks.
+- Test calls from your browser for any receptionist, before it has a phone number.
+- The business pack in [BUYER FOLDER]: brand files, demo video, sales playbook, centre intake, approved answers, privacy wording, pricing, invoice templates and the operating guide.
+
+HAVE THESE READY
+Two accounts are all you need:
+- A Railway account on the Hobby plan (your hosting). US$5 a month, which includes US$5 of usage. It needs a card.
+- A Telnyx account (your phone numbers and calls), upgraded from trial, with some credit (minimum top-up US$10). Phone numbers and call minutes come out of that credit.
+
+Optional extras, which you can add during setup or any time later (the setup page lets you skip each one):
+- Your own email: a Resend account (the free plan covers 3,000 emails a month), so invites and notices come from your address. Without it, invite links show on screen for you to copy and send yourself.
+- Your own domain, from any registrar, so your dashboard is app.[THEIR DOMAIN]. Your main website stays as it is.
+- A Google or Microsoft developer account, so centres can connect their calendars.
+
+Also handy:
+- A password manager for the keys you'll create.
+- A work email you'll keep. Use it for every account.
+
+Open Telnyx first. It can take up to two working days to approve a new card. Australian numbers also need proof of address and take about three days to approve.
+
+YOUR SETUP LINK
+[SETUP LINK]
+
+It opens on our setup site, setup.chloeeai.co. It's just for you, so please don't share it. It takes about 15 minutes of your time. You can close the page and come back to the link at any time.
+
+The wizard walks you through Brand, Railway (hosting) and Telnyx (phones). Each step has a "Show me how" guide. Then there is one screen of optional extras (email, your own domain, calendars) with a "Skip for now" button on each. Then you press Install and it sets up your agency in your own Railway account. That takes about 10 minutes, and your agency is live straight away.
+
+WHAT HAPPENS AFTER
+1. Open your agency address (the last screen shows it) and click Create an account with [OWNER EMAIL]. Only that address can create the first account.
+2. Delete the Railway setup token, as the last screen asks, and turn on backups for your database in Railway. The last screen also lists any extras you skipped, with how to add each one later.
+3. Follow the attached Owner quickstart: set your logo and colour, create your first centre's receptionist, check its answers with the director, test-call it, then invite the centre's staff.
+
+WHO OWNS WHAT
+Everything runs in accounts in your name: your Railway project and database, your Telnyx phone account, and any domain, Resend email or calendar apps you add. You pay each provider directly.
+
+Once your install finishes, our setup site deletes every key you gave it. We keep no login to your Railway project or to any of your provider accounts.
+
+Two things are ON by default so we can help you fast. Both are your choice: you can switch either one off at any time in your dashboard under Settings, Support, and it takes effect straight away.
+- Health and usage stats: every 15 minutes your agency sends us its version, whether it is healthy, counts (clients, receptionists, phone numbers, calls and bookings over recent days, errors), a short list of what went wrong in the last 24 hours (a kind and a one-line description with numbers, emails and names masked), whether automatic updates are on, plus your brand name and logo address and a yes or no for your optional extras. It never sends caller names or numbers, messages, transcripts, recordings, customer details, passwords or keys. We use it to spot a problem before you do, and we're alerted if your agency goes quiet. Turn it off and nothing is sent.
+- Support access: ON for a fresh install, so we can sign in to your dashboard and help. We sign in through a one-time link. While access is on, we can see what's in your dashboard (including calls and messages), and we can also make changes for you: receptionists, automations, phone numbers (which can include buying a number on your Telnyx account), knowledge, clients, branding and settings. If you'd rather we only look, switch "Support can make changes" off. Even with access on, we can never see or change your keys, your billing, your owner account or password, your team, delete your agency or export your data. Every sign-in and every change is written to your audit log, marked "By support", and turning access off ends any open session at once.
+
+Switch both off and nothing leaves your agency, and we have no way in.
+
+Automatic updates (Settings, Updates) are also ON: overnight between 2 and 4am your time, or as soon as a version is available if you prefer. Your agency updates itself inside your own Railway project, using a token that only works for that one project and that only your agency holds. A version that fails to build never replaces the one running, and your data is untouched. Turn it off and you update by pressing "Update your agency" on your setup link, as before. If Railway won't let your agency update itself, Settings says automatic updates are unavailable and "Update your agency" works the same way.
+
+Billing centres is separate. Set up your own Stripe account and enter your identity and bank details directly with Stripe. Never send them to us.
+
+TEST RESULTS
+Attached is acceptance-checklist.csv, dated [TEST DATE]. It records the call, tour booking, calendar, email, transfer, callback, privacy, password reset and backup checks, with the reference for each. We'll go through the same checks with you on your own install during our walkthrough.
+
+SUPPORT
+For the walkthrough and the support we agreed, contact [SUPPORT CONTACT] during [SUPPORT WINDOW]. We'll go through setting up a centre, demonstrating the service and following up on enquiries.
+
+Jesse
+Twin Technologies

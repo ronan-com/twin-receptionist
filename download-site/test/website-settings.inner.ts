@@ -58,7 +58,7 @@ test("stale/confused settings, unsafe contact values and unsupported choices do 
   expect(saveWebsiteSettings(a.id, form("0"))).toMatchObject({ status: 409 });
   const invalidSettings: Record<string, string>[] = [
     { confirmPublic: "" }, { publicEmail: "example@x.test?subject=surprise" }, { publicEmail: "a%0d@example.test" },
-    { publicPhone: "+12xx1234567" }, { preset: "lottie" }, { industry: "not an industry" },
+    { publicPhone: "+12xx1234567" }, { preset: "unknown-design" }, { industry: "not an industry" },
   ];
   for (const values of invalidSettings) expect(saveWebsiteSettings(a.id, form("1", values))).toMatchObject({ status: 400 });
   const duplicate = form("1"); duplicate.append("publicEmail", "second@example.test");
@@ -69,7 +69,11 @@ test("stale/confused settings, unsafe contact values and unsupported choices do 
   expect(websiteDocument(a.id)).toBe(before);
 });
 test("public contact can be removed; private-only, revoked and flag-disabled buyers cannot save settings", () => {
-  expect(saveWebsiteSettings(a.id, form("1", { publicEmail: "", publicPhone: "" }))).toEqual({ ok: true });
+  expect(saveWebsiteSettings(a.id, form("1", { preset: "lottie", publicEmail: "", publicPhone: "" }))).toEqual({ ok: true });
+  expect(getWebsiteSettings(a.id)).toMatchObject({ preset: "lottie", email: "", phone: "", revision: 2 });
+  expect(websiteSettingsForm(a.id, "fixture-csrf")).toContain('value="lottie" selected');
+  expect(websiteDocument(a.id)).toContain("lottie-hero");
+  expect(websiteDocument(a.id)).toContain("centre tour");
   expect(websiteDocument(a.id)).not.toContain("hello@example.test");
   expect(websiteDocument(a.id)).not.toContain("tel:+61255500000");
   expect(websiteDocument(a.id)).not.toContain(a.email);

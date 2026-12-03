@@ -46,6 +46,13 @@ export function preparePortal() {
       DELETE FROM buyer_portal_sessions WHERE buyer_id = NEW.id;
       DELETE FROM buyer_portal_codes WHERE buyer_id = NEW.id;
     END;
+    -- Renewal rotates the setup code and its fingerprint without replacing the buyer.
+    -- This separate trigger also upgrades databases that already have the older trigger.
+    CREATE TRIGGER IF NOT EXISTS buyer_portal_invite_renewed AFTER UPDATE OF code_hash ON buyers
+    WHEN OLD.code_hash IS NOT NEW.code_hash BEGIN
+      DELETE FROM buyer_portal_sessions WHERE buyer_id = NEW.id;
+      DELETE FROM buyer_portal_codes WHERE buyer_id = NEW.id;
+    END;
   `);
   initialized = d;
   nextPurge = 0;

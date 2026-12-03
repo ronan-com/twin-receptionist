@@ -1,5 +1,6 @@
 // Sales materials migrated from Twin's v37 SalesKit. Downloads are rendered for the signed-in buyer.
 import { esc } from "./pages";
+import { outreachWalkthrough } from "./training";
 
 const csv = (rows: string[][]) => '\uFEFF' + rows.map(row =>
   row.map(value => '"' + value.replace(/"/g, '""') + '"').join(',')
@@ -63,11 +64,32 @@ export function salesDownloads(brand: string): Record<string, { label: string; b
 
 export function salesKitPage(brand: string): string {
   const { demo, objections } = materials(brand);
-  const links = Object.entries(salesDownloads(brand)).map(([file, item]) => `<li><a href="/buyer/sales-kit/${file}" download>${esc(item.label)} (${file.endsWith(".csv") ? "CSV" : "TXT"})</a></li>`).join("");
-  return `<section class="card"><h2>Downloads</h2><ul>${links}</ul>
+  const descriptions: Record<string, string> = {
+    "prospect-list.csv": "Build your own verified business contact list",
+    "sales-tracker.csv": "Track replies, demos, quotes and follow-ups",
+    "pricing-worksheet.csv": "Calculate cost and estimated monthly profit",
+    "outreach-templates.txt": "Email, direct message, phone and follow-up templates",
+    "demo-and-objections.txt": "Discovery questions and responses",
+    "customer-onboarding.txt": "Collect the information needed for a safe launch",
+  };
+  const links = Object.entries(salesDownloads(brand)).map(([file, item]) => `<li><a href="/buyer/sales-kit/${file}" download>${esc(item.label)} (${file.endsWith(".csv") ? "CSV" : "TXT"})</a><br><small>${esc(descriptions[file])}</small></li>`).join("");
+  const steps = [
+    ["Choose who to help.", "Start with one industry. Think of businesses that receive calls, take bookings or miss enquiries, such as clinics, childcare centres or trades."],
+    ["Show them what it can do.", "Create a sample client in your agency dashboard. Configure the greeting, opening hours and booking flow, and make a test call."],
+    ["Find and speak to customers.", "Find relevant businesses, explain the benefit in a personal message, and offer a short demonstration."],
+    ["Bring your first customer onboard.", "Agree on a price that covers ongoing costs and time, confirm service terms, add the business and test the receptionist before going live."],
+  ];
+  return `<section class="card"><h2>Your first customer</h2><p>You don't need to know everything to get started. Here's a simple path to selling your AI receptionist service.</p></section>
+  ${outreachWalkthrough(true)}
+  <section class="card"><h2>Downloads</h2><p>Use these templates at your own pace to find and support your first customer.</p><ul>${links}</ul>
   <details><summary>Where do I find leads?</summary><p>Choose an industry that takes phone enquiries or appointments. Look at public business directories, business websites and current receptionist job adverts. Record the business's published contact details, source, date checked and reason it is a relevant lead. The prospect sheet is a blank template, not a pre-verified lead database. Respect applicable marketing rules and opt-outs; don't send bulk or irrelevant messages.</p></details>
   <details><summary>Run a demonstration and close</summary><p>${esc(demo)}</p></details>
   <details><summary>Handle common objections</summary>${objections.map(([q,a]) => `<p><strong>${esc(q)}</strong><br>${esc(a)}</p>`).join("")}</details>
-  <details><summary>Your first seven days</summary><ol>${days.map(d => `<li>${esc(d)}</li>`).join("")}</ol></details>
-  <p>Before accepting payment, agree scope, usage, service terms, billing, privacy and support in writing. Test calls and bookings before launch, and get customer approval.</p><a href="/buyer">Back to buyer portal</a></section>`;
+  <details><summary>Your first seven days</summary><ol>${days.map((d,i) => `<li><strong>Day ${i+1}</strong> · ${esc(d)}</li>`).join("")}</ol></details>
+  <p>Before accepting payment, agree scope, usage, service terms, billing, privacy and support in writing. Test calls and bookings before launch, and get customer approval.</p></section><section class="card"><h2>Find customers: four steps</h2>
+  ${steps.map(([title, detail]) => `<details><summary>${esc(title)}</summary><p>${esc(detail)}</p></details>`).join("")}
+  <details><summary>What do I say to a business?</summary><p>Hi, I’m with ${esc(brand)}. We help businesses answer customer calls and book appointments when their team is busy. I thought this might be useful for your business. Would you be open to a quick demonstration?</p></details>
+  <details><summary>How do I price my service?</summary><p>Start with <a href="/buyer/packages">your sales packages</a> and check that the price covers your software, call costs and time. Explain exactly what calls, bookings and support the customer receives.</p></details>
+  <details><summary>Before taking your first payment</summary><p>Check that your business registration, invoicing and payment arrangements, service terms and privacy information are appropriate for where you operate. Test the service and understand your ongoing costs.</p></details>
+  <p><a href="/buyer/training">View training guides</a> · <a href="/buyer">Back to buyer portal</a></p></section>`;
 }

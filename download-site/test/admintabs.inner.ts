@@ -44,7 +44,7 @@ if (process.env.UNIFIED_LAUNCH_PLANNING === "1") {
   test("the AWS admin can track a launch on an existing agency without changing its setup or sync identity", async () => {
     const form = await (await get(`/admin/b/${A.id}`)).text();
     expect(form).toContain("Launch plan");
-    expect(form).toContain("No existing Twin link");
+    expect(form).toContain("No existing setup link");
     expect(form).toContain("https://tabs.up.railway.app");
     expect((await post(`/admin/b/${A.id}/launch-plan`, { launchWebsite: "http://example.com/" })).status).toBe(400);
     const saved = await post(`/admin/b/${A.id}/launch-plan`, {

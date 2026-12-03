@@ -83,7 +83,7 @@ if (import.meta.main) {
     } finally { d.close(); }
   } catch (e) {
     // SQLite and OS errors may contain paths or unexpected details. Do not print them.
-    const safe = e instanceof Error && /^(Usage:|Review manifest must|Invalid review|Invalid reviewed|Duplicate reviewed|Withheld decisions|The reviewed buyer identity|An exact unambiguous|Unrecognised invitation state|The reviewed account must|Resolve the conflicting|The reviewed workspace or|Withdraw the previous|Review revision cannot|Stale review revision)/.test(e.message);
+    const safe = e instanceof Error && /^(Usage:|Review manifest must|Invalid review|Invalid reviewed|Duplicate reviewed|Withheld decisions|The reviewed buyer identity|An exact unambiguous|Unrecognised invitation state|The reviewed account must|The reviewed account mailbox|Resolve the conflicting|The reviewed workspace or|Withdraw the previous|Review revision cannot|Stale review revision)/.test(e.message);
     console.error(safe ? (e as Error).message : "Review import failed; inspect the authorized staging database privately.");
     process.exitCode = 1;
   }

@@ -11,6 +11,7 @@ process.env.DATA_DIR = directory;
 process.env.SITE_URL = site;
 process.env.SETUP_SECRET_KEY = Buffer.alloc(32, 8).toString("base64");
 process.env.UNIFIED_BUYER_PORTAL = "1";
+process.env.TRAINING_OUTREACH_URL = "";
 const { addBuyer, db, findBuyer, revokeBuyer, restoreBuyer } = await import("../lib");
 const { updateSetup } = await import("../store");
 const { buyerBySyncToken, newSyncToken } = await import("../sync");
@@ -108,7 +109,19 @@ test("a personalized invitation selects the correct duplicate and cannot switch 
   if (!selector) throw new Error("Invitation selector was lost");
   const codeForm = await client.visit("/buyer/code", { email: b.email, t: csrf(entry.html), invite: selector });
   const code = delivered.at(-1)!.code;
-  expect((await client.visit("/buyer/verify", { t: csrf(codeForm.html), code })).location).toBe("/buyer");
+  expect(codeForm.html).toContain(`href="${invite}"`);
+  expect(codeForm.html).toContain(`name="invite" value="${selector}"`);
+  const wrong = code === "00000000" ? "00000001" : "00000000";
+  const failed = await client.visit("/buyer/verify", { t: csrf(codeForm.html), code: wrong, invite: selector });
+  expect(failed.res.status).toBe(403);
+  expect(failed.html).toContain(`href="${invite}"`);
+  expect(failed.html).toContain(`name="invite" value="${selector}"`);
+  expect(failed.html).not.toContain(`value="${code}"`);
+  const resend = await client.visit(invite);
+  expect(resend.html).toContain(`name="invite" value="${selector}"`);
+  const resent = await client.visit("/buyer/code", { email: b.email, t: csrf(resend.html), invite: selector });
+  expect(resent.html).toContain(`href="${invite}"`);
+  expect((await client.visit("/buyer/verify", { t: csrf(resent.html), code: delivered.at(-1)!.code, invite: selector })).location).toBe("/buyer");
   const page = await client.visit("/buyer");
   expect(page.html).toContain(second.name);
   expect(page.html).toContain(second.code);
@@ -203,12 +216,93 @@ test("AppDeploy provisioning predates identity acceptance; withdrawal invalidate
   expect(portalBuyerEligible(other.id)).toBe(false);
   expect((await client.visit("/buyer")).html).not.toContain(b.name);
   db().query("DELETE FROM twin_portal_setups WHERE buyer_id=?").run(other.id);
+  // A distinct Twin workspace using an already-reserved mailbox must be reviewed,
+  // even if it has no accepted account or is currently revoked.
+  const emailCollision = addBuyer("Conflicting Twin mailbox", b.email.toUpperCase());
+  db().query("INSERT INTO twin_portal_setups VALUES (?, ?, ?)").run(crypto.randomUUID(), emailCollision.id, new Date().toISOString());
+  revokeBuyer(emailCollision.id);
+  expect(portalBuyerEligible(b.id)).toBe(false);
+  expect((await client.visit("/buyer")).html).not.toContain(b.name);
+  const before = delivered.length;
+  await requestCode(browser(), b.email);
+  expect(delivered.length).toBe(before);
+  expect(() => recordReviewedTwinAccess(accepted)).toThrow("mailbox conflicts");
+  db().query("DELETE FROM twin_portal_setups WHERE buyer_id=?").run(emailCollision.id);
   expect(() => recordReviewedTwinAccess({ ...accepted, subject: "different-account" })).toThrow();
   recordReviewedTwinAccess({ ...accepted, state: "withheld" });
   recordReviewedTwinAccess(accepted);
   expect((await client.visit("/buyer")).html).not.toContain(b.name);
   db().query("DELETE FROM twin_portal_setups WHERE buyer_id=?").run(b.id);
   expect(portalBuyerEligible(b.id)).toBe(false);
+});
+
+test("renewed portal invitations expire with the original wizard and preserve the buyer on replacement", async () => {
+  const { renewInvitation } = await import("../invite-renewal");
+  const savedFlag = process.env.UNIFIED_LAUNCH_PLANNING;
+  process.env.UNIFIED_LAUNCH_PLANNING = "1";
+  try {
+    const b = fixture("renewed-portal");
+    updateSetup(b.id, s => { s.step = "brand"; });
+    const renew = () => renewInvitation(b.id, { confirmRenew: "1" }, "fixture", code => code);
+    const buyer = () => db().query("SELECT * FROM buyers WHERE id=?").get(b.id) as typeof b;
+    const oldInvite = buyerPortalInvitePath(b), signedIn = await signIn(b);
+    const pending = browser();
+    const challenge = await requestCode(pending, b.email);
+    const oldCode = delivered.at(-1)!.code;
+    const beforeSetup = db().query("SELECT data FROM setups WHERE buyer_id=?").get(b.id);
+    const renewal = renew();
+    if (!renewal.ok) throw new Error(renewal.message);
+    const first = buyer(), firstInvite = buyerPortalInvitePath(first);
+    expect(first.id).toBe(b.id);
+    expect(first.code).not.toBe(b.code);
+    expect(firstInvite).not.toBe(oldInvite);
+    expect(db().query("SELECT data FROM setups WHERE buyer_id=?").get(b.id)).toEqual(beforeSetup);
+    expect((await signedIn.visit("/buyer")).html).not.toContain(b.name);
+    expect((await pending.visit("/buyer/verify", { t: csrf(challenge.html), code: oldCode })).res.status).toBe(403);
+    const inviteCode = async (path: string) => {
+      const client = browser(), entry = await client.visit(path);
+      const selector = path.split("/").at(-1)!;
+      expect(entry.html).toContain(`name="invite" value="${selector}"`);
+      const form = await client.visit("/buyer/code", { t: csrf(entry.html), email: b.email, invite: selector });
+      return { client, form };
+    };
+    const before = delivered.length;
+    await inviteCode(oldInvite);
+    expect(delivered.length).toBe(before);
+    const current = await inviteCode(firstInvite);
+    const freshCode = delivered.at(-1)!.code;
+    expect(delivered.length).toBe(before + 1);
+    expect((await current.client.visit("/buyer/verify", { t: csrf(current.form.html), code: freshCode })).location).toBe("/buyer");
+    expect((await current.client.visit("/buyer")).html).toContain(`/setup/${first.code}`);
+    const waiting = await inviteCode(firstInvite), waitingCode = delivered.at(-1)!.code;
+    db().query("UPDATE agency_invite_expiry SET expires_at=? WHERE buyer_id=?").run(new Date(Date.now() - 1000).toISOString(), b.id);
+    expect(portalBuyerEligible(b.id)).toBe(false);
+    expect((await current.client.visit("/buyer")).html).not.toContain(first.code);
+    expect((await waiting.client.visit("/buyer/verify", { t: csrf(waiting.form.html), code: waitingCode })).res.status).toBe(403);
+    const expired = delivered.length;
+    await inviteCode(firstInvite);
+    await requestCode(browser(), b.email);
+    expect(delivered.length).toBe(expired);
+    const renewedAgain = renew();
+    if (!renewedAgain.ok) throw new Error(renewedAgain.message);
+    const replacement = buyer(), replacementInvite = buyerPortalInvitePath(replacement);
+    expect(replacement.id).toBe(b.id);
+    expect(replacementInvite).not.toBe(firstInvite);
+    expect((await current.client.visit("/buyer")).html).not.toContain(replacement.code);
+    await inviteCode(firstInvite);
+    expect(delivered.length).toBe(expired);
+    const newBrowser = await inviteCode(replacementInvite);
+    expect(delivered.length).toBe(expired + 1);
+    expect((await newBrowser.client.visit("/buyer/verify", { t: csrf(newBrowser.form.html), code: delivered.at(-1)!.code })).location).toBe("/buyer");
+    expect((await newBrowser.client.visit("/buyer")).html).toContain(`/setup/${replacement.code}`);
+    // A completed installation does not lose its existing owner-login path on expiry.
+    db().query("UPDATE agency_invite_expiry SET expires_at=? WHERE buyer_id=?").run(new Date(Date.now() - 1000).toISOString(), b.id);
+    updateSetup(b.id, s => { s.phase = "done"; s.step = "done"; });
+    expect(portalBuyerEligible(b.id)).toBe(true);
+  } finally {
+    if (savedFlag === undefined) delete process.env.UNIFIED_LAUNCH_PLANNING;
+    else process.env.UNIFIED_LAUNCH_PLANNING = savedFlag;
+  }
 });
 
 test("owner email changes and revoke/restore never resurrect the old portal session", async () => {
@@ -334,7 +428,9 @@ test("a pilot admits only the selected installation, including invitations and p
     const refused = await visitor.visit("/buyer/code", {
       t: csrf(entry.html), email: outside.email, invite: nonPilotInvite.split("/").pop()!,
     });
-    const unknown = await requestCode(visitor, "absent-from-pilot@example.test");
+    const unknown = await visitor.visit("/buyer/code", {
+      t: csrf(entry.html), email: "absent-from-pilot@example.test", invite: nonPilotInvite.split("/").pop()!,
+    });
     expect([refused.res.status, refused.html]).toEqual([unknown.res.status, unknown.html]);
     expect(delivered.length).toBe(before);
     const admitted = await signIn(pilot);
@@ -361,11 +457,30 @@ test("the authenticated sales toolkit serves the six original downloads with the
   const owner = await signIn(b);
   expect((await owner.visit("/buyer")).html).toContain('href="/buyer/sales-kit"');
   const kit = await owner.visit("/buyer/sales-kit");
+  const embed = "https://www.loom.com/embed/9351d9496349412a9f5ee2931ba7c112";
+  const share = embed.replace("/embed/", "/share/");
+  for (const path of ["/buyer/sales-kit", "/buyer/training"]) {
+    const visitor = await browser().visit(path);
+    expect(visitor.res.status).toBe(403);
+    expect(visitor.html).not.toContain(embed);
+    expect(visitor.res.headers.get("content-security-policy")).not.toContain("frame-src");
+    const signed = await owner.visit(path);
+    expect(signed.html).toContain(`src="${embed}"`);
+    expect(signed.html).toContain(`href="${share}"`);
+    expect(signed.html).toContain('referrerpolicy="no-referrer"');
+    expect(signed.res.headers.get("content-security-policy")).toContain("frame-src " + embed);
+  }
+  expect((await owner.visit("/buyer")).res.headers.get("content-security-policy")).not.toContain("frame-src");
+  expect(kit.html).toContain("Your first seven days");
+  expect(kit.html).toContain("Day 7");
+  expect(kit.html).toContain("Choose who to help.");
+  expect(kit.html).toContain("Hi, I’m with Harbor &amp; Co");
   for (const filename of ["prospect-list.csv", "sales-tracker.csv", "pricing-worksheet.csv", "outreach-templates.txt", "demo-and-objections.txt", "customer-onboarding.txt"]) {
     expect(kit.html).toContain('href="/buyer/sales-kit/' + filename + '"');
     const file = await owner.visit("/buyer/sales-kit/" + filename);
     expect(file.res.status).toBe(200);
     expect(file.res.headers.get("content-disposition")).toContain(filename);
+    expect(file.res.headers.get("content-security-policy")).not.toContain("frame-src");
     if (filename === "outreach-templates.txt") expect(file.html).toContain("I run Harbor & Co");
     if (filename === "pricing-worksheet.csv") expect(file.html).toContain("=SUM(B2:E2)");
   }

@@ -35,7 +35,8 @@ function videoById(id: string): Video | null {
   tables();
   return db().query("SELECT id, title, description, url, mime, created_at FROM launch_training_videos WHERE id = ?").get(id) as Video | null;
 }
-// Only explicit HTTPS external links; never proxied, prefetched, or embedded.
+// Only explicit HTTPS external links; never proxied or prefetched. Arbitrary
+// library links are not embedded; the pinned walkthrough below is the sole exception.
 // Credentials, control characters, and local/internal destinations are rejected.
 export function trainingHttps(raw: string): string {
   if (!raw || raw.length > 1000 || /[\x00-\x20\x7f\\]/.test(raw)) return "";
@@ -129,9 +130,22 @@ const lessons = [
 ];
 const guides = () => `<section class="card"><h2>Six short guides</h2>${lessons.map(([title, text]) => `<details><summary>${esc(title)}</summary><p>${esc(text)}</p></details>`).join("")}</section>`;
 const external = (url: string, label: string) => `<a class="btn p" href="${esc(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(label)}</a>`;
-function outreach() {
-  const url = trainingHttps((process.env.TRAINING_OUTREACH_URL || "").trim());
-  return `<section class="card"><h2>Email outreach walkthrough</h2><p>Start here to learn how to find customers with email outreach.</p>${url ? external(url, "Open walkthrough") : "<p>The walkthrough recording has not been added yet.</p>"}</section>`;
+// Pinned Twin v37 OutreachWalkthrough (src/Portal.tsx:813–842). Only this
+// reviewed recording, not arbitrary operator-added external links, may be embedded.
+const outreachOrigin = "https://www.loom.com";
+const outreachId = "9351d9496349412a9f5ee2931ba7c112";
+const outreachShare = outreachOrigin + "/share/" + outreachId;
+export const outreachEmbed = outreachOrigin + "/embed/" + outreachId;
+export function outreachWalkthrough(allowEmbed = false): string {
+  const configured = (process.env.TRAINING_OUTREACH_URL || "").trim();
+  const url = configured ? trainingHttps(configured) : outreachShare;
+  const approved = url === outreachShare || url === outreachEmbed;
+  const title = "Email Outreach System to Get Clients";
+  const player = allowEmbed && approved
+    ? `<iframe src="${outreachEmbed}" title="${title}" width="100%" height="230" loading="lazy" referrerpolicy="no-referrer" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>`
+    : "";
+  const fallback = url ? external(approved ? outreachShare : url, approved ? "Open in Loom" : "Open walkthrough") : "<p>The walkthrough recording is unavailable.</p>";
+  return `<section class="card" aria-labelledby="marketing-video-title"><p>Start here${approved ? " · 16-minute walkthrough" : ""}</p><h2 id="marketing-video-title">${approved ? title : "Email outreach walkthrough"}</h2><p>Start here to learn how to find customers with email outreach.</p>${player}<p>${fallback}</p></section>`;
 }
 /** Buyer and owner share the same newest-first list and watch page. Base must be
  * the caller's own fixed route (`/buyer/training` or `/admin/training`). */
@@ -147,8 +161,8 @@ export function trainingView(base: string, id?: string): string | null {
     return `<section class="card"><h2>${esc(v.title)}</h2><p>${esc(v.description)}</p>${player}<p><a href="${base}">Back to training library</a></p></section>`;
   }
   const videos = trainingList();
-  if (owner) return outreach() + (!videos.length ? '<section class="card"><p>More walkthroughs coming soon.</p></section>' : "");
-  return outreach() + guides() + `<section class="card"><h2>Training videos</h2>${videos.length ? videos.map(v => `<article><h3>${esc(v.title)}</h3><p>${esc(v.description)}</p><p><a class="btn o" href="${base}/${v.id}">Watch</a></p></article>`).join("") : "<p>More walkthroughs coming soon.</p>"}</section>`;
+  if (owner) return outreachWalkthrough() + (!videos.length ? '<section class="card"><p>More walkthroughs coming soon.</p></section>' : "");
+  return outreachWalkthrough(true) + guides() + `<section class="card"><h2>Training videos</h2>${videos.length ? videos.map(v => `<article><h3>${esc(v.title)}</h3><p>${esc(v.description)}</p><p><a class="btn o" href="${base}/${v.id}">Watch</a></p></article>`).join("") : "<p>More walkthroughs coming soon.</p>"}</section>`;
 }
 export function trainingAdminForms(token: string) {
   const t = esc(token);

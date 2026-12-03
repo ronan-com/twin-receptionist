@@ -11,7 +11,7 @@ Object.assign(process.env, {
 });
 const { db } = await import("../lib");
 const { adminRoute, newAdminLink } = await import("../admin-web");
-const { addTrainingVideo, trainingList, trainingView, trainingMedia, MAX_TRAINING_BYTES } = await import("../training");
+const { addTrainingVideo, trainingList, trainingView, trainingMedia, outreachWalkthrough, MAX_TRAINING_BYTES } = await import("../training");
 afterAll(() => { db().close(); rmSync(dir, { recursive: true, force: true }); });
 
 async function route(path: string, cookie = "", body?: FormData | URLSearchParams, origin = site, range?: string) {
@@ -82,4 +82,28 @@ test("reviewed original IDs and dates are preserved; invalid inputs do not creat
   process.env.UNIFIED_LAUNCH_PLANNING = "1";
   process.env.UNIFIED_BUYER_PORTAL = "1";
   expect(trainingList().some(v => v.id === original.id)).toBe(true);
+});
+
+
+test("only the pinned walkthrough is embedded; hosted library and configured alternatives remain explicit links", () => {
+  const saved = process.env.TRAINING_OUTREACH_URL;
+  try {
+    process.env.TRAINING_OUTREACH_URL = "";
+    const buyer = trainingView("/buyer/training")!;
+    expect(buyer).toContain('src="https://www.loom.com/embed/9351d9496349412a9f5ee2931ba7c112"');
+    expect(buyer).toContain('href="https://www.loom.com/share/9351d9496349412a9f5ee2931ba7c112"');
+    expect(trainingView("/admin/training")).not.toContain("<iframe");
+    for (const url of ["https://www.loom.com/embed/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://training.example.test/watch"]) {
+      process.env.TRAINING_OUTREACH_URL = url;
+      const view = outreachWalkthrough(true);
+      expect(view).not.toContain("<iframe");
+      expect(view).toContain(`href="${url}"`);
+    }
+    process.env.TRAINING_OUTREACH_URL = "javascript:alert(1)";
+    expect(outreachWalkthrough(true)).not.toContain("javascript:");
+    expect(outreachWalkthrough(true)).not.toContain("<iframe");
+  } finally {
+    if (saved === undefined) delete process.env.TRAINING_OUTREACH_URL;
+    else process.env.TRAINING_OUTREACH_URL = saved;
+  }
 });

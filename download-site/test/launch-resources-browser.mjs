@@ -86,6 +86,11 @@ try {
 
   await follow('a[href="/buyer/sales-kit"]');
   assert.equal(await heading(), "Sales toolkit");
+  const approvedEmbed = "https://www.loom.com/embed/9351d9496349412a9f5ee2931ba7c112";
+  const approvedShare = approvedEmbed.replace("/embed/", "/share/");
+  assert.equal(await page.$eval('iframe', el => el.getAttribute("src")), approvedEmbed);
+  assert.equal(await page.$eval('a[href*="loom.com/share/"]', el => el.getAttribute("href")), approvedShare);
+  assert((await body()).includes("Your first seven days"));
   await fits("sales toolkit");
   await back();
 
@@ -93,6 +98,8 @@ try {
   await follow('a[href="/buyer/training"]');
   assert.equal(await heading(), "Training library");
   assert((await body()).includes("Six short guides"));
+  assert.equal(await page.$eval('iframe', el => el.getAttribute("src")), approvedEmbed);
+  assert.equal(await page.$eval('a[href*="loom.com/share/"]', el => el.getAttribute("href")), approvedShare);
   await fits("training list");
   await follow(`a[href="/buyer/training/${video.id}"]`);
   assert((await body()).includes("Phone training fixture"));
@@ -130,6 +137,12 @@ try {
   assert(!unpublished.includes("Other Brand"));
   assert(!unpublished.includes("Phone special package"));
   assert(!unpublished.includes(buyer.email));
+  await page.goBack();
+  await follow('a[href="/buyer/website/preview?preset=lottie"]');
+  assert((await body()).includes("Every call, answered."));
+  assert((await body()).includes("From first hello to booked."));
+  assert(!(await body()).includes(buyer.email));
+  await fits("Lottie standalone website preview");
   await page.goBack();
   await back();
 

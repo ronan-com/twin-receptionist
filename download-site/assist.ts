@@ -7,6 +7,7 @@
 import { BRAND_MAX } from "./launch-fields";
 import { sendSiteMail, siteMailConfigured } from "./mailer";
 import { portalBuyerEligible } from "./buyer-portal-eligibility";
+import { inviteExpired } from "./invite-renewal";
 import { buyerPortalInvitePath, normalizeEmail, validPortalEmail } from "./buyer-portal-store";
 import { CONFIG, currentPackage, markInvited, now, setupLink, unbrand, type Buyer } from "./lib";
 import { asAdmin } from "./ctx";
@@ -293,7 +294,7 @@ export function setupInviteEmail(b: Buyer, st: InviteState): { subject: string; 
 export function invitePreview(b: Buyer): { to: string; subject: string; text: string; link: string; buttonLabel: string } | null {
   const s = getSetup(b.id);
   const st = inviteState(b, s);
-  if (st.kind === "dashboard") return null;
+  if (st.kind === "dashboard" || inviteExpired(b)) return null;
   const raw = setupInviteEmail(b, st);
   const m = styledMail(b, st.to, raw.subject, raw.text, st.link);
   return { to: st.to, subject: m.subject, text: m.text, link: st.link, buttonLabel: inviteButtonLabel(st) };
@@ -307,6 +308,7 @@ export type InviteOut = { ok: true; kind: InviteState["kind"]; to: string; link:
  */
 export async function sendInvite(b: Buyer, admin: string, doFetch: typeof fetch = fetch): Promise<InviteOut> {
   if (b.revoked_at) return { ok: false, message: "Their link is turned off. Turn it back on first." };
+  if (inviteExpired(b)) return { ok: false, message: "Their invitation has expired. Renew it before sending." };
   const s = getSetup(b.id);
   const st = inviteState(b, s);
   if (st.kind === "dashboard") {
@@ -324,6 +326,7 @@ export async function sendInvite(b: Buyer, admin: string, doFetch: typeof fetch 
 }
 /** "I've sent it myself": records the invite without our email. */
 export function markInvitedByHand(b: Buyer, admin: string): Out {
+  if (inviteExpired(b)) return bad("Their invitation has expired. Renew it before marking it as sent.");
   markInvited(b.id);
   audit(b, admin, "invite: marked as sent by hand");
   return good("Marked as invited.");

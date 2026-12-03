@@ -209,7 +209,7 @@ if (mode === "on") {
     const list = progress(await (await route("/admin", a.cookie)).text());
     expect(progress(await (await route(base, a.cookie)).text())).toBe(list);
     for (const field of ["Not invited yet", "welcome", form.launchBrand, "In build", form.launchWebsite, form.launchDomain,
-      "Installed", "Last check-in", "No existing Twin link", base + "/email"]) expect(list).toContain(field);
+      "Installed", "Last check-in", "No existing setup link", base + "/email"]) expect(list).toContain(field);
     const s = getSetup(b.id);
     const brand = wizardPage(b, s, b.code, "fixture", "brand");
     for (const value of [form.owner, form.email, form.launchBrand, form.launchWebsite]) expect(brand).toContain(value);

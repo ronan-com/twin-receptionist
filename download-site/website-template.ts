@@ -1,6 +1,7 @@
 // Static website generator adapted from Twin AppDeploy v37's generic website.ts
 // (version 1796208260239). No live assets or customer information copied.
-// Lottie relies on separate image/script assets and is not included in this slice.
+// The Lottie-style option below uses original inline CSS and vector shapes,
+// replacing its asset-dependent animation and photo components without external resources.
 export const staticWebsitePresets = [
  { id: "ava", name: "Hey Ava", tagline: "Every call. Every opportunity.", color: "#3758bf", bg: "#f0f3ff", ink: "#17203c", font: "Arial, sans-serif", style: "modern" },
  { id: "remi", name: "Remi", tagline: "Never let a call go unanswered.", color: "#297457", bg: "#ecf5ee", ink: "#172f26", font: "Arial, sans-serif", style: "editorial" },
@@ -8,6 +9,7 @@ export const staticWebsitePresets = [
  { id: "nella", name: "Nella", tagline: "Always there for your customers.", color: "#b75a3e", bg: "#fff4ed", ink: "#34221d", font: "Arial, sans-serif", style: "modern" },
  { id: "calla", name: "Calla", tagline: "Make every conversation count.", color: "#166c78", bg: "#eaf7f8", ink: "#19363a", font: "Arial, sans-serif", style: "modern" },
  { id: "junie", name: "Junie AI", tagline: "Your front desk, reimagined.", color: "#9b5c7c", bg: "#fcf0f5", ink: "#382532", font: "Georgia, serif", style: "editorial" },
+ { id: "lottie", name: "Lottie", tagline: "Every call, answered.", color: "#635bff", bg: "#f6f9fc", ink: "#061b31", font: "system-ui, sans-serif", style: "modern" },
 ] as const;
 const brands = staticWebsitePresets;
 interface Brand { preset: string; name: string; industry: string; email: string; phone: string; domain: string; }
@@ -145,9 +147,63 @@ function legacyWebsiteHtml(brand: Brand, dashboardUrl = '') {
   <section class="contact" id="contact"><h2>Meet your new AI receptionist.</h2><p>Let's talk about how ${name} could work for your business.</p><a class="button" href="${email}">Request a demo ↗</a> ${brand.phone ? '<a class="button" style="margin:8px;background:white;color:#111" href="' + phone + '">Call us</a>' : ''}<p>${contactText}</p></section></main><footer class="footer"><strong>${name}</strong><span>AI receptionist and booking services · ${esc(brand.domain || '')}</span></footer></body></html>`;
 }
 
+/** Self-contained Lottie-style design. The v37 option relied on canvas scripts
+ * and industry photography, so recreate the useful illustrations natively,
+ * keeping the preview and downloadable HTML script-free and independent.
+ */
+function lottieWebsiteHtml(brand: Brand) {
+  const name = esc(brand.name || "Lottie");
+  const audience = brand.industry === "All businesses" ? "service businesses" : esc(brand.industry.toLowerCase());
+  const childcare = brand.industry === "Childcare centres";
+  const trades = brand.industry === "Trades and home services";
+  const booking = childcare ? "centre tour" : trades ? "service visit" : "appointment";
+  const email = brand.email ? "mailto:" + esc(brand.email) + "?subject=AI%20receptionist%20demo" : "#contact";
+  const phone = brand.phone ? "tel:" + brand.phone.replace(/[^0-9+]/g, "") : "";
+  const faqs = [
+    ["Can I keep my current phone number?", "We can discuss compatible call routing and how to connect your existing service."],
+    ["How are appointments booked?", "The receptionist follows your configured booking rules and works with supported connected calendars."],
+    ["What if the caller needs a person?", "Configure the appropriate escalation or message-taking rules and test them before launch."],
+    ["Can I review the calls?", "Review available call notes, captured details and outcomes within your workspace."],
+  ];
+  const wave = Array.from({ length: 21 }, (_, i) => `<i style="--h:${8 + Math.round(25 * Math.abs(Math.sin(i * 1.37)))}px"></i>`).join("");
+  const industryCards = [
+    ["01", "Childcare centres", "Answer family enquiries and help organise centre tours."],
+    ["02", "Clinics and wellness", "Handle routine questions and appointment requests."],
+    ["03", "Trades and local services", "Capture job details and make booking requests easier to manage."],
+  ];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${name} | AI receptionist</title><meta name="description" content="AI reception for ${audience}"><style>
+    :root{--ink:#061b31;--muted:#4f647b;--accent:#514bd4;--line:#dde6f0;--pale:#f6f9fc}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:white;font:16px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}
+    a{color:inherit}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+    h1,h2,h3,p{margin:0}h1{font-size:clamp(48px,7vw,92px);letter-spacing:-.07em;line-height:1.02;max-width:9ch}h2{font-size:clamp(34px,4.8vw,56px);letter-spacing:-.055em;line-height:1.1}h3{font-size:21px;line-height:1.3}p{color:var(--muted)}
+    .container{width:min(1100px,90%);margin:auto}.bar{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px 0}.brand{font-size:27px;font-weight:800;letter-spacing:-.06em;text-decoration:none}.brand span{color:var(--accent)}
+    nav{display:flex;flex-wrap:wrap;gap:18px;font-size:14px}nav a{text-decoration:none}
+    .button{display:inline-flex;align-items:center;justify-content:center;gap:16px;font-weight:700;border-radius:8px;background:var(--accent);color:white;text-decoration:none;padding:13px 19px;font-size:14px}.secondary{background:white;color:var(--accent);border:1px solid var(--line)}
+    .lottie-hero{position:relative;isolation:isolate;overflow:hidden;padding:88px 0 76px;background:linear-gradient(160deg,#fff 30%,#f1f1ff 100%)}.lottie-hero:before{content:"";position:absolute;z-index:-1;right:-12%;top:-30%;width:min(760px,90vw);height:760px;border:70px solid #d8d5ff;border-radius:48%;transform:rotate(-28deg);opacity:.6}.hero-grid{display:grid;grid-template-columns:1.05fr .95fr;align-items:center;gap:64px}
+    .eyebrow{text-transform:uppercase;font-size:12px;letter-spacing:.14em;color:var(--accent);font-weight:750;margin-bottom:16px}.intro{font-size:20px;max-width:490px;margin:24px 0 28px}.buttons{display:flex;flex-wrap:wrap;gap:12px}
+    .panel{background:white;border:1px solid var(--line);border-radius:20px;padding:25px;box-shadow:0 18px 50px #172d5614}.panel-top{display:flex;align-items:center;gap:10px;justify-content:space-between}.chip,.pill{border-radius:999px;background:#eeedff;color:var(--accent);padding:6px 12px;font-size:12px;font-weight:700}.line{padding:12px 0;border-bottom:1px solid var(--line)}.line b{display:block;font-size:12px;color:var(--accent)}.line p{font-size:15px}.wave{height:58px;display:flex;align-items:center;gap:4px;overflow:hidden;justify-content:center}.wave i{height:var(--h);width:5px;background:var(--accent);border-radius:4px}.call-foot{padding:8px 12px;background:var(--pale);font-size:13px;border-radius:8px}
+    .section{padding:72px 0;border-bottom:1px solid var(--line)}.pale{background:var(--pale)}.section .lead{margin:18px 0 26px;max-width:62ch}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:26px}.tile{background:white;border:1px solid var(--line);padding:24px;border-radius:12px}.tile .number{color:var(--accent);font-weight:800;display:block;margin-bottom:20px}.tile p{margin-top:8px}
+    .split{display:grid;grid-template-columns:1fr 1fr;gap:50px;align-items:center}.steps{display:grid;gap:12px}.steps details,.questions details{border:1px solid var(--line);padding:16px;border-radius:12px;background:#fff}.steps details p,.questions details p{margin-top:12px}summary{font-weight:650;cursor:pointer}.questions{display:grid;gap:12px;margin-top:24px}.booking{background:#eeedff;padding:20px;border-radius:10px;margin-top:18px}.booking b{font-size:24px;display:block}
+    .orb{position:relative;min-width:0;padding:32px;display:grid;place-items:center;background:white;border:1px solid var(--line);border-radius:20px}.orb svg{width:min(100%,280px);height:auto}.orb .caption{font-size:12px;margin-top:8px}.tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:24px}.tools span{border:1px solid var(--line);border-radius:8px;padding:10px 16px;font-weight:650;background:white}.closing{text-align:center}.closing h2{max-width:20ch;margin:0 auto 18px}.closing .buttons{justify-content:center;margin-top:24px}.footer{padding:32px 0}.footer p{font-size:14px}
+    @media(max-width:720px){.bar{align-items:flex-start;flex-direction:column;gap:12px}.hero-grid,.split,.grid{grid-template-columns:1fr;gap:22px}.lottie-hero,.section{padding:44px 0}.lottie-hero:before{height:420px;top:6%;border-width:40px}.panel{padding:18px}.intro{font-size:17px}.tile{padding:20px}.container{width:90%}}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  </style></head><body>
+  <header class="container bar"><a class="brand" href="#top">${name}<span>∿</span></a><nav aria-label="Main navigation"><a href="#demo">Example call</a><a href="#industries">Industries</a><a href="#faq">FAQ</a><a href="#contact">Contact</a></nav></header>
+  <main id="top"><section class="lottie-hero"><div class="container hero-grid"><div><p class="eyebrow">AI receptionist for ${audience}</p><h1>Every call, answered.</h1><p class="intro">${name} helps your team handle enquiries, appointment requests and follow-up details, even when you're busy.</p><div class="buttons"><a class="button" href="#demo">See an example call →</a><a class="button secondary" href="${email}">Request a demo</a></div></div>
+  <article class="panel"><div class="panel-top"><strong>Incoming customer call</strong><span class="chip">Illustrative</span></div><div class="line"><b>Caller</b><p>I'd like to arrange a ${booking} next Thursday.</p></div><div class="line"><b>${name}</b><p>Of course. I have 10:30 or 2:15, which suits?</p></div><div class="line"><b>Caller</b><p>Two-fifteen is perfect.</p></div><div class="line"><b>${name}</b><p>Thanks. I've captured your booking details.</p></div><div class="wave" aria-hidden="true">${wave}</div><p class="call-foot">✓ Example booking details captured</p></article></div></section>
+  <section class="section pale" id="demo"><div class="container"><p class="eyebrow">Example call · Example outcome</p><h2>From first hello to booked.</h2><p class="lead">Explore a fictional conversation and see how enquiry details can become an appointment request.</p><div class="split"><div class="steps"><details open><summary>1. Customer explains what they need</summary><p>“Could I arrange a ${booking}?”</p></details><details><summary>2. Receptionist checks booking rules</summary><p>“Thursday afternoon is available. Does 2:15 work?”</p></details><details><summary>3. Details are captured</summary><p>“I'll note your name and the requested time.”</p></details></div><article class="panel"><span class="pill">Fictional calendar outcome</span><div class="booking"><strong>Thursday</strong><b>2:15 pm</b><p>Example ${booking}</p></div><p class="lead">Actual booking and confirmation depend on your connected calendar and agreed booking rules.</p></article></div></div></section>
+  <section class="section"><div class="container"><p class="eyebrow">Reception, organised</p><h2>Every call, booking and next step.</h2><div class="grid"><article class="tile"><span class="number">01</span><h3>Answer enquiries</h3><p>Use your business's approved information and call rules.</p></article><article class="tile"><span class="number">02</span><h3>Schedule requests</h3><p>Capture appointment details using your connected calendar.</p></article><article class="tile"><span class="number">03</span><h3>Stay informed</h3><p>Review available notes and booking outcomes in your workspace.</p></article></div></div></section>
+  <section class="section pale"><div class="container split"><div><p class="eyebrow">Connected workflows</p><h2>A world that keeps calling.</h2><p class="lead">Connect supported services so callers can reach your business and booking details can flow into the tools your team uses.</p><div class="tools"><span>Phone</span><span>Calendar</span><span>Call notes</span></div></div><div class="orb"><svg viewBox="0 0 280 260" fill="none" aria-hidden="true"><g stroke="#635bff" stroke-width="1.5"><circle cx="140" cy="130" r="95" fill="#f6f9fc"/><ellipse cx="140" cy="130" rx="51" ry="95"/><ellipse cx="140" cy="130" rx="95" ry="42"/><path d="M45 130h190M140 35v190M73 62l134 136M207 62 73 198"/><circle cx="140" cy="130" r="116" stroke-dasharray="4 8" opacity=".5"/></g><g fill="#514bd4"><circle cx="140" cy="35" r="5"/><circle cx="207" cy="198" r="5"/><circle cx="45" cy="130" r="5"/></g></svg><p class="caption">Illustration · connected reception workflow</p></div></div></section>
+  <section class="section" id="industries"><div class="container"><p class="eyebrow">Industries</p><h2>AI reception for service businesses.</h2><div class="grid">${industryCards.map(([n,title,copy]) => `<article class="tile"><span class="number">${n}</span><h3>${title}</h3><p>${copy}</p></article>`).join("")}</div></div></section>
+  <section class="section" id="faq"><div class="container"><p class="eyebrow">Questions and answers</p><h2>Frequently asked questions.</h2><div class="questions">${faqs.map(([q,a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div></div></section>
+  <section class="section pale closing" id="contact"><div class="container"><h2>See what ${name} could do for your business.</h2><p>Ask about an example receptionist and the right setup for your team.</p><div class="buttons"><a class="button" href="${email}">Request a demo →</a>${phone ? `<a class="button secondary" href="${phone}">Call us</a>` : ""}</div></div></section></main>
+  <footer class="container footer"><strong>${name}</strong><p>${brand.email ? esc(brand.email) : "Contact details coming soon"}${brand.domain ? " · " + esc(brand.domain) : ""}</p></footer></body></html>`;
+}
+
 // Three separately composed website designs. The same HTML renders in the
 // buyer preview and the exported site, with no shared external dependencies.
 export function websiteHtml(brand: Brand, dashboardUrl = '') {
+  if (brand.preset === "lottie") return lottieWebsiteHtml(brand);
   if (!['ava', 'remi', 'calla'].includes(brand.preset)) {
     return legacyWebsiteHtml(brand, dashboardUrl);
   }

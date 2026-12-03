@@ -110,6 +110,36 @@ test("invalid fingerprints, identities, duplicates, mailboxes, mapping collision
   } finally { d.close(); }
 });
 
+test("mapped email and account reservations must be reconciled before a reviewed replacement reuses the same agency", () => {
+  const d = fixture();
+  try {
+    const originalBuyers = d.query("SELECT * FROM buyers ORDER BY id").all();
+    const originalMappings = d.query("SELECT * FROM twin_portal_setups ORDER BY buyer_id").all();
+    importReviewedTwinAccess(d, doc(accepted()), true);
+    grant(d);
+    // Revoked or not-yet-reviewed Twin records still reserve their mailbox.
+    d.query("UPDATE buyers SET email=?, revoked_at='fixture' WHERE id=2").run(` ${email(1).toUpperCase()} `);
+    expect(() => importReviewedTwinAccess(d,doc(accepted(1,1)),true)).toThrow("mailbox conflicts");
+    expect(() => importReviewedTwinAccess(d,doc(accepted(1,1,"replacement")),true)).toThrow("mailbox conflicts");
+    expect(grants(d)).toEqual([1,1,1]);
+    expect(importReviewedTwinAccess(d,doc(withheld(1,1)),true).applied).toBe(1);
+    expect(grants(d)).toEqual([0,0,0]);
+    expect(() => importReviewedTwinAccess(d,doc(accepted(1,2,"replacement")),true)).toThrow("mailbox conflicts");
+    // Resolve the conflicting reservation outside the importer, only on this fixture.
+    d.query("UPDATE buyers SET email=?, revoked_at=NULL WHERE id=2").run(email(2));
+    importReviewedTwinAccess(d,doc(accepted(2,0,"replacement")),true);
+    expect(() => importReviewedTwinAccess(d,doc(accepted(1,2,"replacement")),true)).toThrow("conflicts with another buyer");
+    importReviewedTwinAccess(d,doc(withheld(2,1)),true);
+    expect(importReviewedTwinAccess(d,doc(accepted(1,2,"replacement")),true).applied).toBe(1);
+    expect(review(d)).toMatchObject([{buyer_id:1,subject:"replacement",revision:3},{buyer_id:2,subject:null,revision:2}]);
+    expect(d.query("SELECT * FROM buyers ORDER BY id").all()).toEqual(originalBuyers);
+    expect(d.query("SELECT * FROM twin_portal_setups ORDER BY buyer_id").all()).toEqual(originalMappings);
+    grant(d);
+    expect(() => importReviewedTwinAccess(d,doc(accepted()),true)).toThrow();
+    expect(grants(d)).toEqual([1,1,1]);
+  } finally { d.close(); }
+});
+
 test("legacy review rows acquire a version only on change; direct trusted writer increments the same revision", () => {
   const d = fixture();
   try {

@@ -3,6 +3,7 @@
 // reviewed identity below. There is deliberately no HTTP route for writing it.
 import type { Database } from "bun:sqlite";
 import { db } from "./lib";
+import { inviteExpired } from "./invite-renewal";
 
 // SQLite can reuse buyers.id after deletion. Pin the pilot to the original row
 // with its existing code fingerprint as well. The fingerprint grants no access.
@@ -31,6 +32,15 @@ function unambiguousMapping(d: Database, buyerId: number, twinId: string): boole
 }
 
 type Review = { twin_id: string; subject: string | null; email: string | null; revision: number };
+// Twin's launch email reservation applies to its mapped workspaces, including
+// ones still waiting for acceptance or inactive. Native Sage rows already
+// support legacy duplicate mailboxes through individual signed invitations.
+function twinMailboxAvailable(d: Database, buyerId: number, email: string): boolean {
+  return !d.query(`SELECT 1 FROM twin_portal_setups p JOIN buyers b ON b.id=p.buyer_id
+    WHERE p.buyer_id<>? AND lower(trim(b.email))=?`).get(buyerId, email) &&
+    (!hasTable(reviewTable, d) || !d.query(`SELECT 1 FROM buyer_portal_twin_reviews
+      WHERE buyer_id<>? AND subject IS NOT NULL AND lower(trim(email))=?`).get(buyerId, email));
+}
 const reviewTable = "buyer_portal_twin_reviews";
 const hasRevision = (d: Database) => !!d.query("SELECT 1 FROM pragma_table_info('buyer_portal_twin_reviews') WHERE name='revision'").get();
 
@@ -48,10 +58,15 @@ export function portalBuyerEligible(buyerId: number): boolean {
     if (!pilot || pilot[1] !== String(buyerId) || !db().query("SELECT 1 FROM buyers WHERE id = ? AND code_hash = ?")
       .get(buyerId, Buffer.from(pilot[2], "hex"))) return false;
   }
+  // A renewed unfinished invitation must not grant a portal session or the private
+  // wizard after the installer itself stops accepting that link. Installed agencies
+  // retain access under the same policy as their installer.
+  if (inviteExpired({ id: buyerId })) return false;
   const mapped = twinMapping(buyerId);
   const stored = review(buyerId);
   if (mapped === null && !stored) return true; // Sage-native record. Caller still checks mailbox, demo and revocation.
-  if (!mapped || !stored?.subject || stored.twin_id !== mapped || !unambiguousMapping(db(), buyerId, mapped)) return false;
+  if (!mapped || !stored?.subject || !stored.email || stored.twin_id !== mapped ||
+    !unambiguousMapping(db(), buyerId, mapped) || !twinMailboxAvailable(db(), buyerId, stored.email)) return false;
   return !!db().query("SELECT 1 FROM buyers WHERE id = ? AND lower(trim(email)) = ? AND revoked_at IS NULL AND demo = 0")
     .get(buyerId, stored.email);
 }
@@ -73,6 +88,8 @@ export function inspectReviewedTwinAccess(d: Database, input: ReviewedTwinAccess
   if (input.state === "accepted" && (!subject || !subject.trim() || subject.length > 256 || !email ||
     !d.query("SELECT 1 FROM buyers WHERE id = ? AND lower(trim(email)) = ? AND revoked_at IS NULL AND demo = 0").get(input.buyerId, email)))
     throw new Error("The reviewed account must match the active buyer's mailbox.");
+  if (email && !twinMailboxAvailable(d, input.buyerId, email))
+    throw new Error("The reviewed account mailbox conflicts with another mapped Twin workspace.");
 
   const prior = review(input.buyerId, d);
   if (prior && (prior.twin_id !== input.twinId || !Number.isSafeInteger(prior.revision) || prior.revision < 1))

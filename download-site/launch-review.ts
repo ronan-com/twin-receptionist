@@ -17,7 +17,7 @@ export const launchChecks = [
 ] as const;
 type CheckId = typeof launchChecks[number]["id"];
 type Stored = { contact_email: string; checks: string; verified: number; evidence: string; updated_at: string };
-const tableExists = (name: string) => !!db().query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+const tableExists = (name: string, d = db()) => !!d.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
 const hash = (value: unknown) => sha256(JSON.stringify(value)).toString("hex");
 const blank: Stored = { contact_email: "", checks: "[]", verified: 0, evidence: "", updated_at: "" };
 
@@ -26,10 +26,10 @@ const setupPaths = ["brand.productName", "brand.ownerEmail", "brand.ownerName", 
   "prefill.ownerEmail", "prefill.ownerName", "domain.zone", "domain.host", "domainPending", "resultUrl", "tempUrl", "phase",
   "rw.projectId", "rw.appId", "rw.serviceDomain"] as const;
 
-function evidence(buyerId: number) {
-  const b = db().query("SELECT * FROM buyers WHERE id=?").get(buyerId) as Buyer | null;
-  const launch = launchRecord(buyerId);
-  const row = db().query("SELECT data FROM setups WHERE buyer_id=?").get(buyerId) as { data: string } | null;
+function evidence(buyerId: number, d = db()) {
+  const b = d.query("SELECT * FROM buyers WHERE id=?").get(buyerId) as Buyer | null;
+  const launch = launchRecord(buyerId, d);
+  const row = d.query("SELECT data FROM setups WHERE buyer_id=?").get(buyerId) as { data: string } | null;
   let s: SetupData = { step: "welcome", phase: "idle" };
   if (row) try {
     const data = JSON.parse(row.data);
@@ -52,14 +52,21 @@ function evidence(buyerId: number) {
     : !website.ok || !website.plan.website || website.plan.websiteState !== "published" ? "Record the published website."
     : !dashboard || s.domainPending ? "Finish the agency installation and confirm its dashboard address."
     : "";
-  return { exists: !!b, brand, dashboard, reason,
+  return { exists: !!b, brand, dashboard, website: website.ok ? website.plan.website : "", reason,
     revision: hash([b ? Buffer.from(b.code_hash).toString("hex") : "", b?.email, b?.name, b?.demo, b?.revoked_at,
       launch.plan, launch.portalId, launch.conflict, state]) };
 }
 
-export function launchReview(buyerId: number) {
-  const state = evidence(buyerId);
-  const stored = tableExists("agency_launch_review") ? db().query(
+/** The same handover evidence used by the native review, for an explicitly
+ * opened offline database and a separate reviewed public contact mailbox. */
+export function inspectLaunchReviewEvidence(buyerId: number, d = db()) {
+  const { brand, dashboard, website, reason } = evidence(buyerId, d);
+  return { brand, dashboard, website, blocked: reason };
+}
+
+export function launchReview(buyerId: number, d = db()) {
+  const state = evidence(buyerId, d);
+  const stored = tableExists("agency_launch_review", d) ? d.query(
     "SELECT contact_email,checks,verified,evidence,updated_at FROM agency_launch_review WHERE buyer_id=?"
   ).get(buyerId) as Stored | null : null;
   const row = stored ?? blank;
@@ -75,8 +82,7 @@ export function launchReview(buyerId: number) {
 
 // The dynamic evidence comparison also protects against imports and older binaries.
 // When available, change triggers clear previous tests even if an operator later restores the old value.
-function tables() {
-  const d = db();
+function tables(d = db()) {
   d.exec(`CREATE TABLE IF NOT EXISTS agency_launch_review (
     buyer_id INTEGER PRIMARY KEY REFERENCES buyers(id) ON DELETE CASCADE,
     contact_email TEXT NOT NULL, checks TEXT NOT NULL, verified INTEGER NOT NULL CHECK(verified IN (0,1)),
@@ -97,17 +103,17 @@ function tables() {
     ["agency_launch_plan", ["domain", "website", "website_state"]],
     ["agency_launch_brand", ["brand"]],
     ["agency_launch_overrides", ["brand", "domain", "website"]],
-  ] as const) if (tableExists(name)) {
+  ] as const) if (tableExists(name, d)) {
     trigger("launch_review_edit_" + name, "AFTER UPDATE ON " + name, "buyer_id=NEW.buyer_id", changed(fields));
     trigger("launch_review_add_" + name, "AFTER INSERT ON " + name, "buyer_id=NEW.buyer_id");
     trigger("launch_review_remove_" + name, "AFTER DELETE ON " + name, "buyer_id=OLD.buyer_id");
   }
-  if (tableExists("twin_portal_setups")) {
+  if (tableExists("twin_portal_setups", d)) {
     trigger("launch_review_add_mapping", "AFTER INSERT ON twin_portal_setups", "buyer_id=NEW.buyer_id");
     trigger("launch_review_edit_mapping", "AFTER UPDATE ON twin_portal_setups", "buyer_id IN (OLD.buyer_id,NEW.buyer_id)",
       changed(["portal_buyer_id", "buyer_id"]));
     trigger("launch_review_remove_mapping", "AFTER DELETE ON twin_portal_setups", "buyer_id=OLD.buyer_id");
-    if (tableExists("twin_launch_buyers")) {
+    if (tableExists("twin_launch_buyers", d)) {
       const buyers = (row: string) => `buyer_id IN (SELECT buyer_id FROM twin_portal_setups WHERE portal_buyer_id=${row}.id COLLATE NOCASE)`;
       trigger("launch_review_twin_edit", "AFTER UPDATE ON twin_launch_buyers", buyers("NEW"), changed(["brand", "domain", "website"]));
       trigger("launch_review_twin_add", "AFTER INSERT ON twin_launch_buyers", buyers("NEW"));
@@ -116,11 +122,11 @@ function tables() {
   }
 }
 
-export function editLaunchReview(buyerId: number, form: Record<string, string>, actor: string) {
-  return db().transaction(() => {
-    const current = launchReview(buyerId);
+export function editLaunchReview(buyerId: number, form: Record<string, string>, actor: string, d = db()) {
+  return d.transaction(() => {
+    const current = launchReview(buyerId, d);
     if (!current.exists) return { ok: false, status: 404, message: "That agency is unavailable." } as const;
-    const buyer = db().query("SELECT demo,revoked_at FROM buyers WHERE id=?").get(buyerId) as Pick<Buyer, "demo" | "revoked_at">;
+    const buyer = d.query("SELECT demo,revoked_at FROM buyers WHERE id=?").get(buyerId) as Pick<Buyer, "demo" | "revoked_at">;
     if (buyer.demo || buyer.revoked_at) return { ok: false, status: 409, message: "An active buyer is needed." } as const;
     if (form.reviewRevision !== current.revision)
       return { ok: false, status: 409, message: "Launch details changed. Review them before saving again." } as const;
@@ -138,11 +144,11 @@ export function editLaunchReview(buyerId: number, form: Record<string, string>, 
       if (verified && checks.length !== launchChecks.length)
         return { ok: false, status: 400, message: "Complete every launch check before verifying the handover." } as const;
     } else return { ok: false, status: 400, message: "Choose a valid launch review action." } as const;
-    tables();
-    db().query(`INSERT INTO agency_launch_review(buyer_id,contact_email,checks,verified,evidence,updated_by,updated_at)
+    tables(d);
+    d.query(`INSERT INTO agency_launch_review(buyer_id,contact_email,checks,verified,evidence,updated_by,updated_at)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(buyer_id) DO UPDATE SET contact_email=excluded.contact_email,checks=excluded.checks,
       verified=excluded.verified,evidence=excluded.evidence,updated_by=excluded.updated_by,updated_at=excluded.updated_at`)
-      .run(buyerId, contactEmail, JSON.stringify(checks), Number(verified), hash([evidence(buyerId).revision, contactEmail]), actor, now());
+      .run(buyerId, contactEmail, JSON.stringify(checks), Number(verified), hash([evidence(buyerId, d).revision, contactEmail]), actor, now());
     return { ok: true } as const;
   }).immediate();
 }

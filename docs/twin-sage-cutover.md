@@ -46,6 +46,23 @@ The default branch was an ancestor of the existing agency release line but did n
 4. Test a non-customer workspace first. If a live pilot is needed, use only the named agency and an isolated update; do not publish to the shared auto-update channel. Verify a live call and booking before and after the pilot.
 5. Only when all gates pass, cut over the AWS master admin and retire the AppDeploy owner console. Keep existing buyer links valid or provide a tested compatibility path. Multiple front-end dashboards for one client and the separate billing pull request are outside this merge.
 
+## Local-only pilot and rollback acceptance checklist
+
+This checklist is a rehearsal plan, not permission to contact real buyers, enable production flags, publish a shared release, or change AWS, Railway, DNS, provider, or database resources. Perform the complete sequence first with one fictional, non-customer agency and one controlled excluded identity on the designated isolated test host. No pilot on an actual agency is authorized by this document. Record pass/fail and time for each check, with test IDs only; exclude mailbox contents, private URLs, provider keys, cookies and tokens from reports.
+
+| Gate | Before the rehearsal | After enabling only the named pilot |
+| --- | --- | --- |
+| Identity and reservation | Record original stable Twin/Sage ID pair, Sage code fingerprint, accepted/withheld review revision, verified owner/recovery identity and authoritative account, email, brand and installer reservations. Resolve missing/conflicting records without recreating or merging by name/email. | Same agency row, mappings, setup and owner remain; only the intended buyer receives a test code. Original ordinary login/recovery and any intentionally retained legacy setup route still work; excluded, expired, revoked, wrong-account and duplicate-mapped identities do not enter the portal. |
+| Deployment and data | Pin current installer/agency executables, persistent volume and database identities, canonical/legacy host routes, support credentials' presence and current auto-update choice. Rehearse restoring an isolated snapshot separately from executable rollback. | Only the isolated pilot's intended app service and local feature scope changed. Database/volume, DNS and established routes are unchanged; logs and sync/check-ins continue. Shared bundle/version and other agency release paths remain untouched. |
+| Real service parity on controls | On the non-customer fixture capture a successful inbound call, its event/history and booking, plus controlled booking change/cancel, calendar result, email/text behaviour where already configured and both authorized support scopes. Check client-only access cannot open any other client. | Repeat the same checks and compare outcomes, including ordinary owner and client sign-in, support view boundaries, health, alerts, logs and customer data continuity. No new provider authorisation or external side effect without separate approval. |
+| Buyer journey and public content | Capture approved legacy invite behavior, setup step, public website/pricing snapshot, video playback and expected support/ticket contents using fixture data. | Exercise new invitation, OTP, progress, original setup link, dashboard handoff or normal login fallback, website export, published-only pricing, training, support replies and any explicitly reviewed renewal. Verify no private sell-side data is public; original assets and URLs remain compatible. |
+
+**Stop immediately and enter rollback** if identity/owner or reservation is uncertain, a second or revoked/expired account can gain access, any existing setup/native login/recovery route fails, an agency/customer has unexpected data or changed provider/auto-update settings, either required support scope leaks or stops working, the controlled inbound call or booking fails, shared releases or other agencies change, or health/TLS/sync/data-integrity checks degrade. Do not send another invite, renew a customer link or broaden the scope to work around a failure.
+
+**Rehearse rollback:** freeze further pilot changes; disable the scoped buyer portal on the isolated installer and drain old processes, unlink the portal pairing from the pilot's native owner session and disable the agency flag, then return only the affected services to their recorded executable versions and routing configuration on the same persistent stores. Follow the detailed [switch-off and rollback procedure](twin-sage-buyer-signin.md#switch-off-and-roll-back) for expiring or invalidating old grants. Never restore a pre-pilot database over newer records just to roll back code, reset a buyer ID or rotate unrelated credentials. If legacy links were explicitly renewed, keep the authorized replacement; reverting the executable must not revive abandoned credentials. Repeat the pre-pilot identity, native sign-in/recovery, call, booking, health, sync, support-scope and public-content checks; record any unresolved differences. A backup restore is rehearsed separately in isolation. Stop if rollback cannot be verified rather than declaring recovery from a health check alone. No retirement of AppDeploy or live cutover until authoritative inventory, media/assets, backup restoration, verified pilot results, repository review and explicit owner authorization all pass.
+
+A renewed invitation has a 14-day expiry that the older executable at `6307517` cannot enforce. The combined executable continues to enforce recorded expiries with launch planning switched off. Before switching executables after any real renewal, verify that the rollback target denies the expired wizard, portal and OAuth callback in a restored copy. If it cannot, use the combined executable with its optional UI disabled until a compatible rollback image is available. Preserve new setup progress and invite history during either switch.
+
 ## Stage 1 candidate
 
 The ThinkCentre passed 747 agency tests and 59 setup-site tests with planning on and off for round 2 and confirmed both earlier importer fixes. Round 3 still needs the installer typecheck, suites and rollback rehearsal there. No Stage 1 inventory or deployment has been applied to production.
@@ -120,3 +137,96 @@ Claude Code should run the installer typecheck and full installer suite on the T
 Tested only on the ThinkCentre with fictional agencies and temporary SQLite/PostgreSQL data. Both TypeScript checks and the production build passed; the agency suite passed 748 tests and the setup-site suite passed 61 tests in each of the both-flags-on and both-flags-off configurations (zero failures). The separate 390px Chromium master-admin and buyer-portal fixtures passed. The real cross-origin HTTPS browser fixture passed with a secure native owner session, using loopback TLS origins and an in-memory mailbox/backchannel. The server rollback fixture against release 1.0.30 passed. Installer switch-back against 77bcf55, flag-off page comparison, and a separate restored synthetic snapshot all passed. Client-only support now fails closed for older agency versions.
 
 These results are not production acceptance. Verify the authoritative Twin inventory and original invitation continuity, real email/provider delivery on an approved non-customer staging installation, restore an authorized production backup into isolation, and complete operator/repository release gates before proposing any cutover. No live agency, release, GitHub branch or production database was changed.
+
+### Reviewed public-offer delivery (local candidate)
+
+Twin v37's backend exposes `GET /api/public/chloee-pricing`; its Covefield
+static landing bundle actually fetches `./pricing.json` with credentials
+omitted and caching disabled. Sage's separate public-offer endpoint supports
+both paths as well as `/businesses/covefield/pricing.json` for the original
+static subdirectory. The JSON shape is the v37 public package list, without
+internal IDs, revisions, private drafts or inherited/fallback pricing. The
+existing generic website preview and downloadable HTML use the same explicit
+published snapshot embedded by the static renderer; no private login/contact
+details are substituted.
+
+The endpoint is disabled by default. After reconciling the authoritative
+website host, installation identity, publication, and existing URLs, set
+`PUBLIC_OFFER_HOST_BINDINGS` in the setup site's operator-controlled environment
+to a JSON array with entries of the following shape (fictional example):
+
+```json
+[{"host":"agency.example.test","buyerId":123,"codeHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]
+```
+
+The fingerprint pins the existing buyer row, not an authentication secret or
+setup link. A code change requires fresh operator review. The buyer must also
+have a locally assigned matching HTTPS website marked published in its launch
+plan. Duplicate website assignments, including unresolved imported suggestions,
+private setup-host collisions, inactive accounts, malformed configuration,
+missing snapshots, and unknown hosts fail closed.
+
+On separately approved staging, use an explicit matcher in the **existing
+reviewed public website's** Caddy site block (not a customer deployment or
+the setup-site catch-all). For example, for a site served at the legacy path:
+
+```caddyfile
+@public_offer {
+    method GET
+    path /api/public/chloee-pricing /businesses/covefield/pricing.json
+}
+handle @public_offer {
+    reverse_proxy setup-site:4500 {
+        header_up Host {http.request.host}
+    }
+}
+# Preserve the site's remaining existing static/application handlers.
+```
+
+For a root-hosted static bundle substitute `/pricing.json` for the legacy
+subdirectory path. Only the exact reviewed path(s) must be forwarded; never
+the whole site or private setup routes. The AWS setup-site container is on
+`twin_default` with no published port, so the proxy target remains internal.
+Preserving Host is mandatory; a forwarded host header or query parameter
+cannot select a different installation. Same-origin renderer requests need
+neither a cookie nor CORS. On the designated staged host, verify this through
+the actual HTTPS proxy and the static site's fetch, not just direct requests
+to the setup app. Preserve prior reviewed assets, contact links and pricing
+fallback until this is accepted. No DNS, live Caddy, website assets, customer
+deployments or external data were changed by this local implementation.
+
+### Offline reviewed launch checks
+
+The v37 and Sage seven check IDs are identical: `hosting`, `voice`, `number`,
+`calendar`, `billing`, `client`, `call`. The offline
+`download-site/launch-review-import.ts` command creates only new native review
+rows, including the separate business mailbox, from a reviewed stable
+workspace/installation mapping. A source status label, legacy verified flag
+without all seven checks, or a changed destination is not evidence and cannot
+synthesize a verified handover.
+
+A synthetic input row (substitute reviewed source records and destination
+fingerprints) is:
+
+```json
+{"reviews":[{"portalId":"a515b420-fdbc-422d-8c42-464536f8bbed","sageId":123,"sageCodeHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","sourceRevision":5,"evidenceReviewed":true,"brandName":"Fixture Voice","websiteUrl":"https://agency.example.test/","dashboardUrl":"https://app.agency.example.test","contactEmail":"public@example.test","checks":["hosting","voice","number","calendar","billing","client","call"],"verified":true}]}
+```
+
+On an approved **disposable offline copy**, run from `download-site`:
+
+```sh
+bun launch-review-import.ts /path/to/site.db /path/to/reviews.json
+# Review the dry-run plan; add each reported expectedRevision to its input row.
+bun launch-review-import.ts /path/to/site.db /path/to/reviews.json --apply
+```
+
+The dry run opens SQLite read-only and outputs only reviewed stable IDs and
+destination revision fingerprints. For all checked rows, local installation
+readiness, brand, published website URL, dashboard origin and business mailbox
+must match reviewed evidence. The operator must independently confirm the old
+check evidence still describes the intended installation. If evidence is
+missing or has changed, omit completion and arrange re-verification rather
+than asserting tests took place. No installer, customer, provider, login,
+billing or live page is modified. Apply is atomic, insert-only, uses the same
+native review validation and invalidation triggers, and records a provenance
+receipt; exact retries are no-ops, changed destination/source rows fail closed.

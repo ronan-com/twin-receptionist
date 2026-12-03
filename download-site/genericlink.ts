@@ -153,6 +153,8 @@ ${c.error ? note("err", c.error) : ""}
 export function inactivePage(style: Style = "neutral") {
   return startShell(style, "This link isn't active", `<h1>This link isn't active</h1><p class="lead">Ask your provider for a new one.</p>`);
 }
+/** A renewed setup link past its date (invite-renewal.ts). Same plain, unbranded page as a turned-off link. */
+export const expiredPage = () => startShell("neutral", "This link has expired", `<h1>This link has expired</h1><p class="lead">Ask your provider for a new one. Nothing you entered has been lost.</p>`);
 const messagePage = (style: Style, title: string, text: string) => startShell(style, title, `<h1>${esc(title)}</h1><p class="lead">${esc(text)}</p>`);
 
 const gsCookie = (code: string, secure: boolean) => `gs=${code}; Path=/start; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}; Max-Age=${30 * 86400}`;

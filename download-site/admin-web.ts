@@ -29,7 +29,10 @@ import { canSetPassword, markVerifiedSession, verifiedSession, operatorTables, p
 import { sendSiteMail, siteMailConfigured } from "./mailer";
 import { CONFIG, addBuyer, currentPackage, humanSize, listPackages, db, markInvited, now, setupLink, sha256, unbrand, type Buyer } from "./lib";
 import { esc } from "./pages";
-import { BRAND_MAX, addLaunchBuyer, buyersNeedingReview, launchRecord, launchPlanningEnabled, parseLaunchPlan, editLaunchPlan, planRevision, websiteStates, type LaunchPlan } from "./launch-planning";
+import { inviteExpired, inviteExpiry, renewInvitation, INVITE_DAYS } from "./invite-renewal";
+import { operatorIndustryForm, saveOperatorIndustry } from "./website-settings";
+import { launchReview } from "./launch-review";
+import { BRAND_MAX, addLaunchBuyer, attachLaunchBuyer, buyersNeedingReview, launchRecord, launchPlanningEnabled, parseLaunchPlan, editLaunchPlan, planRevision, websiteStates, type LaunchPlan } from "./launch-planning";
 import { agencyUrl, allow, appUrlOf, stepDone, updateInfo } from "./setup";
 import { ago, hasSyncToken, allSnapshots, deleteSyncData, dot, fetchLogs, fetchClients, history, latestSnapshot, logSupport, pushPending, requestPush, seen, supportLog, syncNow, viewAsLink, type Stored } from "./sync";
 import { alertHistory } from "./alerts";
@@ -39,7 +42,7 @@ import { wizardPage } from "./wizard";
 import { liveAlerts, needsHelp, openCount, deleteTickets, fileOf, replyToTicket, listTickets, STATUS_LABEL, setTicketStatus, ticketById, ticketViewHtml, ticketsListHtml, type Status as TicketStatus } from "./tickets";
 import { assistAction, assistPanel, assistRoute, inviteCard, isInstalling, statusJson } from "./assist-web";
 import { invitePreview, portalInvitation } from "./assist";
-import { removeHost } from "./hosts";
+import { hostOfBuyer, removeHost } from "./hosts";
 import { createLink, rotateLink, toggleLink, listLinks } from "./genericlink";
 import { addTrainingVideo, readTrainingForm, removeTrainingVideo, trainingAdminForms, trainingView, trainingMedia } from "./training";
 
@@ -191,6 +194,19 @@ function topTabs(active: TopTab): string {
     t("settings", "/admin/settings", "Settings"),
   ].join("")}</nav>`;
 }
+const acctHtml = (opts: { sid?: string; email?: string }) => opts.sid ? `<button type="button" class="linkbtn notifbtn" id="notifbtn" hidden>Turn on desktop alerts</button> <span class="who">${esc(opts.email || "")}</span><form method="post" action="/admin/logout"><input type="hidden" name="t" value="${esc(csrf(opts.sid))}"><button class="linkbtn" type="submit">Sign out</button></form>` : "";
+const TAB_LABEL: Record<TopTab, string> = { agencies: "Agencies", tickets: "Help tickets", alerts: "Alerts", releases: "Releases", settings: "Settings", training: "Training library", offers: "Sales packages" };
+/** The sidebar console look (UNIFIED_LAUNCH_PLANNING only): fixed left menu on a desktop, a CSS-only checkbox menu on a phone. Styles: the "console" section of admin.css. */
+function consoleChrome(opts: { sid?: string; email?: string; tab?: TopTab }): string {
+  const mark = `<a class="mark" href="/admin"><b class="avatar" aria-hidden="true">A</b><span>AI Agency Admin</span></a>`;
+  if (!opts.sid) return `<header class="chead">${mark}</header>`;
+  return `<input type="checkbox" id="cmenu" class="cmenu sr" aria-label="Show menu"><label class="cshade" for="cmenu"></label>
+<div class="cbar"><label class="burger" for="cmenu" aria-label="Menu"><svg class="i" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></label>${mark}</div>
+<aside class="side">${mark}
+<p class="wlabel">Administration</p>
+${topTabs(opts.tab ?? "agencies")}
+<div class="sidefoot"><nav class="acct">${acctHtml(opts)}</nav></div></aside>`;
+}
 function page(title: string, body: string, opts: { sid?: string; email?: string; wide?: boolean; tab?: TopTab; live?: { status: string; rev: string } } = {}) {
   return `<!doctype html>
 <html lang="en-AU">
@@ -206,13 +222,13 @@ function page(title: string, body: string, opts: { sid?: string; email?: string;
 <script src="/wizard.js" defer></script>
 ${opts.sid ? `<script src="/admin-live.js" defer></script>` : ""}
 </head>
-<body class="adm"${opts.sid ? ` data-live-alerts="/admin/alerts/live" data-since="${esc(now())}"` : ""}>
+<body class="adm${launchPlanningEnabled() ? " console" : ""}"${opts.sid ? ` data-live-alerts="/admin/alerts/live" data-since="${esc(now())}"` : ""}>
 ${opts.sid ? `<div class="livebar" id="livebar" role="alert" hidden><span class="livetext"></span><span><a class="liveopen" href="/admin/tickets">Open</a> <button type="button" class="livex" aria-label="Dismiss">Dismiss</button></span></div>` : ""}
-<div class="ribbon" aria-hidden="true"></div>
+${launchPlanningEnabled() ? consoleChrome(opts) : `<div class="ribbon" aria-hidden="true"></div>
 <header class="top"><a class="mark" href="/admin"><span>AI Agency Admin</span></a>
-<nav class="acct">${opts.sid ? `<button type="button" class="linkbtn notifbtn" id="notifbtn" hidden>Turn on desktop alerts</button> <span class="who">${esc(opts.email || "")}</span><form method="post" action="/admin/logout"><input type="hidden" name="t" value="${esc(csrf(opts.sid))}"><button class="linkbtn" type="submit">Sign out</button></form>` : ""}</nav></header>
-${opts.sid ? topTabs(opts.tab ?? "agencies") : ""}
-<div class="shell wiz admshell"${opts.live ? ` data-live="1" data-status="${esc(opts.live.status)}" data-rev="${esc(opts.live.rev)}"` : ""}><main>${body}</main></div>
+<nav class="acct">${acctHtml(opts)}</nav></header>
+${opts.sid ? topTabs(opts.tab ?? "agencies") : ""}`}
+<div class="shell wiz admshell"${opts.live ? ` data-live="1" data-status="${esc(opts.live.status)}" data-rev="${esc(opts.live.rev)}"` : ""}><main>${launchPlanningEnabled() && opts.sid ? `<p class="kick">Admin / ${esc(TAB_LABEL[opts.tab ?? "agencies"])}</p>` : ""}${body}</main></div>
 </body>
 </html>`;
 }
@@ -296,18 +312,18 @@ function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: Ret
   const installed = s.phase === "done" || !!s.installedAt || !!snap;
   const fields = [
     ["Brand", record.brandNeedsReview ? `Needs review (up to ${BRAND_MAX} characters)` : plan.brand || s.brand?.productName || "Pending"],
-    ["Sage invite", b.invited_at ? "Invited " + when(b.invited_at) + " UTC" : "Not invited yet"],
+    ["Invitation", b.invited_at ? "Invited " + when(b.invited_at) + " UTC" : "Not invited yet"],
     ["Setup step", s.phase === "done" ? "Done" : s.phase === "idle" ? s.step : `${s.step} (${s.phase})`],
     ["Website", [websiteStates[plan.websiteState], plan.website].filter(Boolean).join(" · ")],
     ["Domain", plan.domain || (s.domain?.zone ? `Dashboard on ${s.domain.zone}` : "Pending")], ["Installed", s.installedAt ? when(s.installedAt) + " UTC" : installed ? "Yes" : "No"],
     ["Last check-in", snap ? when(snap.receivedAt) + " UTC" : "None yet"],
-    ["Twin", conflict ? "Link needs review" : linked ? "Linked to this agency" : "No existing Twin link"],
+    ["Existing link", conflict ? "Link needs review" : linked ? "Linked to this agency" : "No existing setup link"],
   ];
-  if (twin?.status) fields.push(["Twin status", twin.status]);
-  if (twin?.invitation) fields.push(["Twin invitation", twin.invitation]);
+  if (twin?.status) fields.push(["Existing status", twin.status]);
+  if (twin?.invitation) fields.push(["Existing invitation", twin.invitation]);
   let next = ["Open support tools", base + "?tab=support"];
   if (b.revoked_at) next = ["Review disabled link", base + "?tab=settings"];
-  else if (conflict) next = ["Review Twin mapping", base + "#agency-ids"];
+  else if (conflict) next = ["Review existing link", base + "#agency-ids"];
   else if (record.brandNeedsReview) next = ["Review brand", base + "#launch-plan"];
   else if (s.phase === "failed" || s.phase === "create_failed") next = ["Review failed install", base + "?tab=setup"];
   else if (!installed && s.phase !== "idle") next = ["Check install progress", base + "?tab=setup"];
@@ -321,7 +337,7 @@ function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: Ret
 function reviewSection() {
   const held = buyersNeedingReview();
   if (!held.length) return "";
-  return `<section class="card" id="twin-review"><h2>Needs review</h2><p class="hint">Verify the Sage ID before linking a Twin buyer.</p>
+  return `<section class="card" id="twin-review"><h2>Needs review</h2><p class="hint">Verify the stable ID before linking an existing buyer.</p>
 <ul class="launch-review">${held.map(b => `<li><b>${esc(b.brand && b.brand.length > BRAND_MAX ? "Correct brand in inventory" : b.brand || "Brand pending")}</b><br><code>${esc(b.id)}</code>
 <br>Domain: ${esc(b.domain || "Pending")} · Website: ${esc(b.website || "Pending")}
 <br>Status: ${esc(b.status || "Unknown")} · Invitation: ${esc(b.invitation || "Unknown")}</li>`).join("")}</ul></section>`;
@@ -332,6 +348,18 @@ function actionHistory(b: Buyer) {
   return `<section class="card"><h2>Operator activity</h2>${log?.length ? `<ol class="launch-review">${log.map(r =>
     `<li>${esc(when(r.at))} UTC · ${esc(r.actor)} · ${esc(r.action)} · <b>${r.ok ? "Succeeded" : "Failed"}</b></li>`).join("")}</ol>`
     : `<p class="hint">${log ? "No actions recorded yet." : "Activity is unavailable."}</p>`}</section>`;
+}
+
+/** Real agencies only (the caller passes the list without test runs). Counts come from stored data. */
+function metricsCards(all: Row[]) {
+  const live = all.filter(r => !r.b.revoked_at);
+  const pending = live.filter(r => r.status === "not started" && !!r.b.invited_at && !inviteExpired(r.b)).length;
+  let verified = 0;
+  for (const r of live) { try { if (launchReview(r.b.id).verified) verified++; } catch { /* Not counted. */ } }
+  const open = db().query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tickets'").get()
+    ? (db().query("SELECT COUNT(*) AS n FROM tickets t JOIN buyers b ON b.id = t.buyer_id WHERE t.status = 'open' AND b.demo = 0").get() as { n: number }).n : 0;
+  const cards: [string, number][] = [["Buyer workspaces", live.length], ["Invitations pending", pending], ["Verified launches", verified], ["Open support", open]];
+  return `<div class="metrics">${cards.map(([l, n]) => `<div class="metric"><span>${l}</span><strong>${n}</strong></div>`).join("")}</div>`;
 }
 
 function listPage(sid: string, email: string, q: string, filter: string, flash = "") {
@@ -354,7 +382,7 @@ function listPage(sid: string, email: string, q: string, filter: string, flash =
 <td data-l="Version">${versionCell(r.b, r.s) || esc(st?.snap.appVersion || "")}${st ? `<br><span class="hint ${autoState(st).tone === "bad" ? "bad" : ""}">${esc(autoState(st).text)}</span>` : ""}</td>
 <td data-l="Calls 7d">${st ? st.snap.counts.calls7d : ""}</td>
 <td data-l="Last activity">${esc(when(r.updated))}</td></tr>`; }).join("");
-  return page("Agencies", `${flash}
+  return page("Agencies", `${flash}${planning ? metricsCards(all) : ""}
 ${planning && !personalHash(email) && canSetPassword(sid, email) ? notice("info", '<a href="/admin/settings">Set your personal password</a> in Settings.') : ""}
 <section class="card">
 <p class="lead">${all.length} agenc${all.length === 1 ? "y" : "ies"}. ${counts.live} live, ${counts.installing} installing, ${counts.failed} failed. ${syncing} syncing now.</p>
@@ -373,7 +401,7 @@ ${planning ? reviewSection() : ""}
   <div class="three"><div><label class="f" for="owner">Person's name</label><input id="owner" name="owner" required maxlength="80" autocomplete="off" placeholder="Dana Smith"></div>
   <div><label class="f" for="bemail">Email</label><input id="bemail" name="email" type="email" required maxlength="200" autocomplete="off" placeholder="dana@example.com"></div>
   <div><label class="f" for="name">Agency name</label><input id="name" name="name" required maxlength="120" autocomplete="off" placeholder="Acme AI"></div></div>
-  ${planning ? `<input type="hidden" name="requestId" value="${randomBytes(16).toString("hex")}">${launchPlanFields()}` : ""}
+  ${planning ? `<input type="hidden" name="requestId" value="${randomBytes(16).toString("hex")}">${launchPlanFields()}<div><label class="f" for="attach-setup">Existing private setup (optional)</label><input id="attach-setup" name="attachSetup" maxlength="200" autocomplete="off" placeholder="Setup link, setup code or stable ID"><p class="hint">To use a setup that already exists instead of making a new one, paste its exact link, code or stable ID. It is never matched by name or email. The existing link and progress are kept.</p><button class="btn o" type="submit" name="intent" value="attach" formnovalidate>Attach existing setup</button></div>` : ""}
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Create agency and link</button></div></div>
 </form>
 </section>
@@ -457,6 +485,17 @@ type AgTab = "overview" | "setup" | "support" | "settings";
 const AG_TABS: [AgTab, string][] = [["overview", "Overview"], ["setup", "Setup steps"], ["support", "Support"], ["settings", "Settings"]];
 const agTabOf = (v: string | null): AgTab => (AG_TABS.some(([k]) => k === v) ? (v as AgTab) : "overview");
 
+function renewBlock(sid: string, b: Buyer, s: SetupData, hn: string) {
+  const at = inviteExpiry(b.id);
+  const note = at ? (inviteExpired(b) ? `This link ran out on ${esc(when(at))} UTC.` : `This link runs out on ${esc(when(at))} UTC unless setup is finished.`) : "This link does not run out.";
+  if (s.phase === "done") return `<p class="hint">${note} A new link is not offered once the agency is installed.</p>`;
+  const own = hostOfBuyer(b.id);
+  return `<form method="post" action="${hn}/renew-link" class="body">${hiddenT(sid)}<input type="hidden" name="inviteRevision" value="${Buffer.from(b.code_hash).toString("hex")}">
+<p class="hint">${note} Making a new link replaces the current one right away: anyone using the old link must use the new one. Their progress, details and stored keys stay. The new link runs out after ${INVITE_DAYS} days.${own ? ` Their own setup address (${esc(own.host)}) is not replaced and keeps working; turn the link off to stop it.` : ""}</p>
+<p><label><input type="checkbox" name="confirmRenew" value="1" required> I understand the current link stops working immediately.</label></p>
+<button class="btn o" type="submit" data-confirm="${esc(`Make a new setup link for ${b.name}? The current link stops working immediately.`)}">Make a new link</button></form>`;
+}
+
 function buyerPage(sid: string, email: string, b: Buyer, flash = "", tab: AgTab = "overview") {
   const s = getSetup(b.id);
   const st = statusOf(b, s);
@@ -477,7 +516,7 @@ function buyerPage(sid: string, email: string, b: Buyer, flash = "", tab: AgTab 
     ["Invited", invitedCell(b)],
   ];
   const help = needsHelp();
-  const linkBlock = `<label class="f">${showPortal ? "Buyer portal invitation" : "Private setup link"}</label>
+  const linkBlock = inviteExpired(b) ? notice("info", `This invitation has expired. <a href="/admin/b/${b.id}?tab=settings">Make a new link in Settings</a>.`) : `<label class="f">${showPortal ? "Buyer portal invitation" : "Private setup link"}</label>
 <div class="linkrow"><code id="setup-link">${esc(link)}</code>${copyBtn(link)}</div>
 ${s.phase !== "done" && b.demo !== 1 && !b.revoked_at ? `<p><a class="btn o" href="/admin/b/${b.id}/email">${portal ? "Email buyer portal invitation" : "Email them the link"}</a> <span class="hint">${b.invited_at ? `Last invited ${esc(when(b.invited_at))}.` : "Shows you the email first."}</span></p>` : ""}`;
   const hn = `/admin/b/${b.id}`;
@@ -489,7 +528,7 @@ ${help.has(b.id) ? notice("err", `<b>They asked for a person during setup.</b> <
 ${launch ? `<h2>Launch progress</h2>${launchProgress(b, s, latestSnapshot(b.id), launch)}` : ""}
 <h2>Summary</h2>
 ${launch ? launchReviewAdminHtml(b.id, hiddenT(sid)) : ""}
-${launch ? `<p class="hint" id="agency-ids">Sage ID ${b.id}${launch.portalId ? ` · Twin ID <code>${esc(launch.portalId)}</code>` : ""}</p>` : ""}
+${launch ? `<p class="hint" id="agency-ids">Agency ID ${b.id}${launch.portalId ? ` · Stable ID <code>${esc(launch.portalId)}</code>` : ""}</p>` : ""}
 <div class="summary">${rowsHtml.filter(([, v]) => v).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
 ${s.error && st === "failed" ? notice("err", esc(s.error)) : ""}
 ${linkBlock}
@@ -504,7 +543,8 @@ ${launch && !b.revoked_at ? `<section class="card" id="launch-plan">
   <input type="hidden" name="revision" value="${planRevision(launch.plan)}">
   ${launchPlanFields(launch.plan)}
   <div class="nav"><span></span><div class="right"><button class="btn p" type="submit">Save launch plan</button></div></div>
-</form></section>` : ""}
+</form>
+${operatorIndustryForm(b.id, hiddenT(sid), `${hn}/industry`)}</section>` : ""}
 ${launchPlanningEnabled() ? actionHistory(b) : ""}`;
   } else if (tab === "setup") {
     const stuck = help.has(b.id) || st === "failed";
@@ -532,7 +572,7 @@ ${ts.length ? `<div class="xscroll"><table class="records"><thead><tr><th>Subjec
     content = `<section class="card">
 <h2>Setup link</h2>
 ${linkBlock}
-${b.revoked_at ? notice("info", `This link was turned off on ${esc(when(b.revoked_at))}.`) : `<p class="hint">Their private link to the setup wizard. Turn it off below if it should stop working.</p>`}
+${b.revoked_at ? notice("info", `This link was turned off on ${esc(when(b.revoked_at))}.`) : `<p class="hint">Their private link to the setup wizard. Turn it off below if it should stop working.</p>`}${launch && !b.revoked_at ? `\n${renewBlock(sid, b, s, hn)}` : ""}
 </section>
 <section class="card danger-zone">
 <h2>Danger zone</h2>
@@ -917,21 +957,30 @@ async function signedInRoute(path: string, method: string, url: URL, c: AdminCtx
     const name = String(f.name || "").trim().replace(/[\r\n]/g, " ").slice(0, 120);
     const owner = String(f.owner || "").trim().replace(/[\r\n]/g, " ").slice(0, 80);
     const email = String(f.email || "").trim().toLowerCase().slice(0, 200);
-    if (!name || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Give the agency name and a real email address.").replace('class="notice ', 'class="notice flash ')), 400);
+    const reference = launchPlanningEnabled() ? String(f.attachSetup || "").trim() : "";
+    if (f.intent === "attach" && !reference) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Enter the existing setup link, code or stable ID.")), 400);
+    if (!reference && (!name || !/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email))) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Give the agency name and a real email address.").replace('class="notice ', 'class="notice flash ')), 400);
     const launch = launchPlanningEnabled() ? parseLaunchPlan(f) : null;
     if (launch?.ok === false) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", esc(launch.message))), 400);
     if (launch && f.requestId && !/^[a-f0-9]{32}$/.test(f.requestId)) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "Reload the agency form.")), 400);
-    const b = launch ? addLaunchBuyer({ name, owner, email, plan: launch.plan, actor: sess.email, requestId: f.requestId }) : addBuyer(name, email, false);
+    if (reference) result.action = "Attach existing setup";
+    let attached = false;
+    let b: Buyer | null;
+    if (reference) {
+      const found = attachLaunchBuyer({ reference, plan: launch!.plan, actor: sess.email, requestId: f.requestId });
+      if (!found.ok) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", esc(found.message))), found.status);
+      b = found.buyer; attached = true;
+    } else b = launch ? addLaunchBuyer({ name, owner, email, plan: launch.plan, actor: sess.email, requestId: f.requestId }) : addBuyer(name, email, false);
     if (!b) return c.html(listPage(sess.sid, sess.email, "", "", notice("err", "That agency has been deleted. Reload to create another.")), 409);
     // These details pre-fill the existing wizard. The launch transaction also does this when enabled.
-    if (!launch) updateSetup(b.id, (x) => { x.prefill = { ownerName: owner, ownerEmail: email, agencyName: name }; });
+    if (!launch && !attached) updateSetup(b.id, (x) => { x.prefill = { ownerName: owner, ownerEmail: email, agencyName: name }; });
     result.buyer = b;
     result.ok = true;
     console.log(`[admin] ${sess.email} added buyer ${b.id}`);
     const portal = portalInvitation(b, getSetup(b.id));
     const link = portal ?? setupLink(b.code);
     return c.html(page("Agency added", `<section class="card">
-<h1>${esc(b.name)} is added</h1><p class="lead">Their ${portal ? "buyer portal invitation" : "private setup link"} is ready. Nobody has been emailed yet. Choose how to send it:</p>
+<h1>${esc(b.name)} is ${attached ? "attached" : "added"}</h1><p class="lead">${attached ? `The existing setup was kept as it was, including its name and email (${esc(b.email)}). Its existing owner and email have been retained. ` : ""}Their ${portal ? "buyer portal invitation" : "private setup link"} is ready. Nobody has been emailed yet. Choose how to send it:</p>
 <div class="linkrow"><code id="new-link">${esc(link)}</code>${copyBtn(link)}</div>
 <div class="nav"><a class="btn g" href="/admin">← All agencies</a><div class="right"><a class="btn p" href="/admin/b/${b.id}/email">Email them the link</a> <a class="btn o" href="/admin/b/${b.id}">Open agency</a></div></div>
 <p class="hint">"Email them the link" shows you the email first. Or press Copy above and send the link yourself.</p>
@@ -990,7 +1039,7 @@ async function signedInRoute(path: string, method: string, url: URL, c: AdminCtx
     }
   }
 
-  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|launch-plan|launch-review|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
+  m = path.match(/^\/admin\/b\/(\d{1,9})(?:\/(setup|email|launch-plan|launch-review|industry|renew-link|revoke|restore|reset|delete|sync|view-as|push-update|logs|clients))?$/);
   if (m) {
     const what = m[2];
     // The route expression above enumerates every accepted agency operation.
@@ -1014,6 +1063,29 @@ async function signedInRoute(path: string, method: string, url: URL, c: AdminCtx
       if (!launch.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(launch.message))), launch.status);
       result.ok = true;
       return c.redirect(`/admin/b/${b.id}#launch-plan`);
+    }
+    if (what === "industry") {
+      if (!launchPlanningEnabled() || b.demo || b.revoked_at || method !== "POST") return c.redirect(`/admin/b/${b.id}`);
+      result.action = "Set target industry";
+      const saved = saveOperatorIndustry(b.id, f);
+      if (!saved.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(saved.message))), saved.status);
+      result.ok = true;
+      return c.redirect(`/admin/b/${b.id}#launch-plan`);
+    }
+    if (what === "renew-link") {
+      if (!launchPlanningEnabled() || b.demo || method !== "POST") return c.redirect(`/admin/b/${b.id}`);
+      result.action = "Renew invitation";
+      const renewed = renewInvitation(b.id, f, sess.email, setupLink);
+      if (!renewed.ok) return c.html(buyerPage(sess.sid, sess.email, b, notice("err", esc(renewed.message)), "settings"), renewed.status);
+      result.ok = true;
+      logSupport(b.id, sess.email, "made a new setup link");
+      const current = buyerById(b.id)!;
+      const link = portalInvitation(current, getSetup(current.id)) ?? renewed.link;
+      return c.html(page("New link made", `<section class="card">
+<h1>New link for ${esc(b.name)}</h1><p class="lead">The previous link no longer works. This one runs out on ${esc(when(renewed.expiresAt))} UTC (${INVITE_DAYS} days) unless setup is finished. Their progress and details were kept. Nobody has been emailed.</p>
+<div class="linkrow"><code id="new-link">${esc(link)}</code>${copyBtn(link)}</div>
+<div class="nav"><a class="btn g" href="/admin/b/${b.id}?tab=settings">Back to ${esc(b.name)}</a><div class="right"><a class="btn p" href="/admin/b/${b.id}/email">Email them the link</a></div></div>
+</section>`, sess));
     }
     if (what === "email" && method === "GET") {
       // "Email them the link": the exact email, before anything is sent.
@@ -1064,7 +1136,7 @@ ${can ? `<form method="post" action="/admin/b/${b.id}/assist/invite" class="sf">
       // The legacy mapping reserves this Sage ID, including during rollback.
       if (launchPlanningEnabled() && launchRecord(b.id).portalId) {
         return c.html(buyerPage(sess.sid, sess.email, b,
-          notice("err", "This agency has a Twin mapping. Turn off its setup link to keep that mapping."), "settings"), 409);
+          notice("err", "This agency is linked to an existing buyer record. Turn off its setup link to keep that mapping."), "settings"), 409);
       }
       deleteBuyer(b.id);
       result.ok = true;

@@ -2,6 +2,7 @@
 // All the work is in assist.ts; this file is forms, the result page and the audit list. admin-web.ts hands us its page helpers.
 import { BRAND_MAX, launchPlanningEnabled, launchRecord } from "./launch-planning";
 import { now, type Buyer } from "./lib";
+import { inviteExpired } from "./invite-renewal";
 import { esc } from "./pages";
 import { allow, appUrlOf, hostOf } from "./setup";
 import { getSetup, logRead, hasSecret, secretHint, type SetupData } from "./store";
@@ -152,12 +153,13 @@ ${auditHtml}
  */
 export function inviteCard(h: Helpers, sid: string, b: Buyer, s: SetupData): string {
   const flash = takeFlash(sid, -b.id);
-  const st = inviteState(b, s);
   const sent = b.invited_at ? `<span class="pill live">Invited ${esc(h.when(b.invited_at))}</span>` : `<span class="pill not-started">Not invited yet</span>`;
   const head = `<section class="card invite" id="invite"><div class="titlerow"><h2>Invite them</h2> ${sent}</div>
 ${flash ? h.notice(flash.kind || (flash.ok ? "ok" : "err"), esc(flash.message)).replace('class="notice ', 'class="notice flash ') : ""}`;
   if (b.demo === 1) return `${head}<p class="hint">A test run: nobody to invite.</p></section>`;
   if (b.revoked_at) return `${head}<p class="hint">Their link is turned off. Turn it back on to invite them.</p></section>`;
+  if (inviteExpired(b)) return `${head}<p class="hint">Their invitation has expired. <a href="/admin/b/${b.id}?tab=settings">Make a new link in Settings</a> before inviting them.</p></section>`;
+  const st = inviteState(b, s);
   const what = st.kind === "dashboard"
     ? `<p class="lead"><b>Send their dashboard login.</b> Their agency is live, so they get their owner login: a one-time set-your-password link, or (if no owner account exists yet) their dashboard's first-account page, which only <b>${esc(st.to)}</b> can sign up on.</p>
 ${st.link ? `<label class="f">Their dashboard</label><div class="linkrow"><code id="invite-link">${esc(st.link)}</code>${h.copyBtn(st.link)}</div>` : ""}`

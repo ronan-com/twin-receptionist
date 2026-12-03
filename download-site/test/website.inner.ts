@@ -52,7 +52,7 @@ function extractZip(bytes: Uint8Array): string {
   return decode(contents);
 }
 
-test("all six static original designs show only the reviewed public brand and match the portable ZIP", async () => {
+test("all seven standalone designs show only the reviewed public brand and match the portable ZIP", async () => {
   const before = getLaunchPlan(a.id);
   expect(websiteFields(a.id)).toEqual({ brand: "Fictional Bright & Co", domain: "brand.example.test", existingWebsite: "https://custom.example.test/website" });
   for (const p of staticWebsitePresets) {
@@ -75,7 +75,16 @@ test("all six static original designs show only the reviewed public brand and ma
     expect(extractZip(new Uint8Array(await download.arrayBuffer()))).toBe(html);
   }
   expect(getLaunchPlan(a.id)).toEqual(before); // custom/published website and plan untouched
-  expect(websitePreview(a.id, "lottie")).toBeNull(); // asset-dependent template is not silently substituted
+  const standalone = websiteDocument(a.id, "lottie")!;
+  expect(staticWebsitePresets).toHaveLength(7);
+  expect(standalone).toContain("lottie-hero");
+  expect(standalone).toContain("Every call, answered.");
+  expect(standalone).toContain("From first hello to booked.");
+  expect(standalone).toContain("Fictional calendar outcome");
+  expect(standalone).toContain('id="industries"');
+  expect(standalone).toContain('<svg');
+  expect(standalone).not.toContain("covefield");
+  expect(websitePreview(a.id, "unknown")).toBeNull();
 });
 
 test("website pricing projects only the same buyer's last explicit publication", async () => {
@@ -92,6 +101,11 @@ test("website pricing projects only the same buyer's last explicit publication",
   expect(html).toContain("A$123/month");
   expect(html).not.toContain("NEW PRIVATE DRAFT");
   expect(html).not.toContain("OTHER PUBLIC OFFER");
+  const lottie = websiteDocument(a.id, "lottie")!;
+  expect(lottie).toContain("Draft &lt;name&gt;");
+  expect(lottie).not.toContain("NEW PRIVATE DRAFT");
+  expect(lottie).not.toContain("OTHER PUBLIC OFFER");
+  expect(extractZip(new Uint8Array(await websiteDownload(a.id, "lottie")!.arrayBuffer()))).toBe(lottie);
   expect(extractZip(new Uint8Array(await websiteDownload(a.id)!.arrayBuffer()))).toBe(html);
 });
 

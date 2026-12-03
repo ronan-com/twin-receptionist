@@ -270,6 +270,77 @@ test("eligible buyer receives the same private portal invitation shown in previe
     const freshBuyer = buyerByEmail("fresh@example.test");
     expect(fresh.body).toContain(A.invitePreview(freshBuyer)!.link);
     expect(fresh.body).not.toContain(freshBuyer.code);
+
+    // Complete the ordinary admin-created invitation through its mailed URL, real portal
+    // routes and the loopback SMTP transport already used by this fixture.
+    const freshPreview = A.invitePreview(freshBuyer)!;
+    const beforeInvite = mails.length;
+    const freshPage = await call("GET", `/admin/b/${freshBuyer.id}/email`);
+    expect(freshPage.body).toContain(freshPreview.link);
+    await call("POST", `/admin/b/${freshBuyer.id}/assist/invite`, { t: tok(freshPage.body) });
+    expect(mails.length).toBe(beforeInvite + 1);
+    expect(mails.at(-1)?.data).toContain(freshPreview.link);
+    const { buyerPortalRoute } = await import("../buyer-portal");
+    const jar = new Map<string, string>();
+    const buyerVisit = async (path: string, form?: Record<string, string>) => {
+      const headers = new Headers({ cookie: [...jar].map(([key, value]) => `${key}=${value}`).join("; ") });
+      if (form) {
+        headers.set("origin", "http://localhost:4500");
+        headers.set("content-type", "application/x-www-form-urlencoded");
+      }
+      const response = await buyerPortalRoute(new Request(new URL(path, "http://localhost:4500").href, {
+        method: form ? "POST" : "GET", headers, body: form && new URLSearchParams(form),
+      }), "fresh-portal-fixture");
+      if (!response) throw new Error("Buyer portal route was not mounted");
+      for (const cookie of response.headers.getSetCookie()) {
+        const pair = cookie.split(";")[0], eq = pair.indexOf("=");
+        jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+      }
+      return { response, html: await response.text() };
+    };
+    const entry = await buyerVisit(freshPreview.link);
+    const selector = freshPreview.link.split("/").at(-1)!;
+    expect(entry.html).toContain(`name="invite" value="${selector}"`);
+    expect(entry.html).not.toContain(freshBuyer.code);
+    const challenge = await buyerVisit("/buyer/code", { t: tok(entry.html), email: freshBuyer.email, invite: selector });
+    for (let i = 0; i < 100 && mails.length === beforeInvite + 1; i++) await Bun.sleep(20);
+    expect(mails.length).toBe(beforeInvite + 2);
+    expect(mails.at(-1)?.to).toBe(freshBuyer.email);
+    const code = /Your sign-in code is (\d{8})\./.exec(mails.at(-1)!.data)?.[1];
+    if (!code) throw new Error("The fixture mailbox did not receive a portal code");
+    const verified = await buyerVisit("/buyer/verify", { t: tok(challenge.html), code });
+    expect(verified.response.status).toBe(303);
+    expect(verified.response.headers.get("location")).toBe("/buyer");
+    const home = await buyerVisit("/buyer");
+    expect(home.html).toContain("Fresh Fixture");
+    expect(home.html).toContain(`/setup/${freshBuyer.code}`);
+    expect(home.html).not.toContain(b.code);
+    expect(buyerByEmail(freshBuyer.email).id).toBe(freshBuyer.id);
+    const savedLaunchFlag = process.env.UNIFIED_LAUNCH_PLANNING;
+    process.env.UNIFIED_LAUNCH_PLANNING = "1";
+    try {
+      const { renewInvitation } = await import("../invite-renewal");
+      const renewed = renewInvitation(freshBuyer.id, { confirmRenew: "1" }, ADMIN, code => code);
+      if (!renewed.ok) throw new Error(renewed.message);
+      const row = buyerByEmail(freshBuyer.email), freshRenewed = A.invitePreview(row)!;
+      expect(freshRenewed.link).not.toBe(freshPreview.link);
+      db().query("UPDATE agency_invite_expiry SET expires_at=? WHERE buyer_id=?").run(new Date(Date.now() - 1000).toISOString(), row.id);
+      const expiredPage = await call("GET", `/admin/b/${row.id}?tab=setup`);
+      const expiredCard = expiredPage.body.slice(expiredPage.body.indexOf('id="invite"'));
+      expect(expiredCard).toContain("Their invitation has expired");
+      expect(expiredCard).not.toContain(freshRenewed.link);
+      expect(expiredCard).not.toContain("Send invite email to");
+      expect(A.invitePreview(row)).toBeNull();
+      const count = mails.length;
+      const lastInvite = row.invited_at;
+      expect((await A.sendInvite(row, ADMIN)).ok).toBe(false);
+      expect(A.markInvitedByHand(row, ADMIN).ok).toBe(false);
+      expect(mails.length).toBe(count);
+      expect(buyerByEmail(row.email).invited_at).toBe(lastInvite);
+    } finally {
+      if (savedLaunchFlag === undefined) delete process.env.UNIFIED_LAUNCH_PLANNING;
+      else process.env.UNIFIED_LAUNCH_PLANNING = savedLaunchFlag;
+    }
   } finally { delete process.env.UNIFIED_BUYER_PORTAL; }
 });
 

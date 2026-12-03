@@ -2,7 +2,7 @@
 import { CODE_RE, CONFIG, db, PLAIN_AGENCY_NAME, type Buyer } from "./lib";
 import { readBody } from "./form-body";
 import { esc } from "./pages";
-import { trainingMedia, trainingView } from "./training";
+import { outreachEmbed, trainingMedia, trainingView } from "./training";
 import { renderSalesOffer, handleSalesOffer } from "./sales-offers";
 import { buyerLaunchReviewHtml, editBuyerContactEmail } from "./launch-review";
 import { saveWebsiteSettings, websiteSettingsForm } from "./website-settings";
@@ -31,6 +31,12 @@ const security = {
   "Content-Security-Policy": "default-src 'none'; style-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex, nofollow",
 };
+// Allow only the pinned walkthrough's provider and only on authenticated
+// training/marketing pages; no frame access for sign-in, ordinary library entries,
+// downloads or other buyer routes.
+const outreachHeaders = () => ({
+  "Content-Security-Policy": security["Content-Security-Policy"] + `; frame-src ${outreachEmbed}`,
+});
 const cookie = (name: string, value: string, seconds: number) =>
   `${prefix}${name}=${value}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}; Max-Age=${seconds}`;
 function readCookie(req: Request, name: string): string {
@@ -59,11 +65,13 @@ function signIn(browser: string, invite: string, fresh: boolean) {
     fresh ? { "Set-Cookie": cookie("browser", browser, 1800) } : {});
 }
 
-function verifyForm(browser: string, failed = false) {
+function verifyForm(browser: string, failed = false, invite = "") {
+  const selector = /^[1-9]\d{0,14}\.[A-Za-z0-9_-]{43}$/.test(invite) ? invite : "";
+  const retry = selector ? "/buyer/invite/" + selector : "/buyer";
   return html("Enter your sign-in code", `<section class="card"><p>${failed ? "That code is invalid or expired." : "If this email has access, a code is on its way. It expires in 10 minutes."}</p>
-    <form method="post" action="/buyer/verify">${hidden(browser)}
+    <form method="post" action="/buyer/verify">${hidden(browser)}<input type="hidden" name="invite" value="${esc(selector)}">
     <div class="field"><label for="code">Eight-digit code</label><input id="code" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></div>
-    <button class="btn" type="submit">Sign in</button></form></section><a href="/buyer">Request another code</a>`, failed ? 403 : 200);
+    <button class="btn" type="submit">Sign in</button></form></section><a href="${esc(retry)}">Request another code</a>`, failed ? 403 : 200);
 }
 
 // getSetup also opens a wizard row on first use. A portal visit only projects installer state.
@@ -114,7 +122,7 @@ function home(b: Buyer, sid: string) {
     <dt>Domain</dt><dd>${esc(plan.domain || s.domain?.zone || s.domain?.host || "Pending")}</dd>
     <dt>Setup progress</dt><dd>${esc(progress(s))}</dd></dl>
     <div class="row">${origin ? `<form method="post" action="/buyer/dashboard">${hidden(sid)}<button type="submit" class="btn">Open agency dashboard</button></form>` : ""}${setup}</div></section>
-    <section class="card"><h2>Resources</h2><ul><li><a href="/buyer/sales-kit">Sales toolkit</a></li><li><a href="/buyer/training">Training library</a></li><li><a href="/buyer/packages">Sales packages</a></li><li><a href="/buyer/website">Website designs</a></li></ul></section>
+    <section class="card"><h2>Resources</h2><ul><li><a href="/buyer/sales-kit">Find customers · Sales toolkit</a></li><li><a href="/buyer/training">Training library</a></li><li><a href="/buyer/packages">Sales packages</a></li><li><a href="/buyer/website">Website designs</a></li></ul></section>
     ${buyerLaunchReviewHtml(b.id, hidden(sid))}
     <section class="card"><h2>Support</h2><p>Ask your launch support team for help and view their replies.</p><a class="btn ghost" href="/buyer/support">Your support requests</a></section>
     <form method="post" action="/buyer/logout">${hidden(sid)}<button class="btn ghost" type="submit">Sign out</button></form>`, 200,
@@ -217,7 +225,7 @@ export async function buyerPortalRoute(req: Request, ip: string, deps: Partial<P
     if (!portalBuyer(sid)) return error("Sign in to your buyer portal.");
     if (training[2]) return trainingMedia(training[1], req) ?? error("Video unavailable.", 404);
     const content = trainingView("/buyer/training", training[1]);
-    return content === null ? error("Video unavailable.", 404) : html("Training library", content + '<p><a href="/buyer">Back to buyer portal</a></p>');
+    return content === null ? error("Video unavailable.", 404) : html("Training library", content + '<p><a href="/buyer">Back to buyer portal</a></p>', 200, training[1] ? {} : outreachHeaders());
   }
   if (path === "/buyer/packages" && req.method === "GET") {
     const buyer = portalBuyer(sid);
@@ -229,7 +237,7 @@ export async function buyerPortalRoute(req: Request, ip: string, deps: Partial<P
     const buyer = portalBuyer(sid);
     if (!buyer) return error("Sign in to your buyer portal.");
     const brand = businessName(buyer, savedSetup(buyer.id), getLaunchPlan(buyer.id).brand);
-    if (!kit[1]) return html("Sales toolkit", salesKitPage(brand));
+    if (!kit[1]) return html("Sales toolkit", salesKitPage(brand), 200, outreachHeaders());
     const file = salesDownloads(brand)[kit[1]];
     if (!file) return error("Resource unavailable.", 404);
     return new Response(file.body, { headers: { ...security,
@@ -269,18 +277,18 @@ export async function buyerPortalRoute(req: Request, ip: string, deps: Partial<P
   if (path === "/buyer/code") {
     // A resend limit follows the requester. A mailbox-wide bucket lets anyone exhaust
     // another buyer's allowance. Keep the current code usable when suppressing resends.
-    if (!withinLimit("send-browser", browser, 3, windowMs)) return verifyForm(browser);
+    if (!withinLimit("send-browser", browser, 3, windowMs)) return verifyForm(browser, false, form.get("invite") || "");
     if (!withinLimit("send-ip", ip, 20, windowMs)) return error("Too many requests. Try again in 15 minutes.", 429);
     const email = normalizeEmail(form.get("email") || "").slice(0, 201);
     // Do the same local challenge work for unknown addresses. The HTTP response never waits for SMTP.
     const code = issueCode(browser, email, form.get("invite") || "");
     if (code) void (deps.sendCode || sendCode)(email, code).catch(() => {});
-    return verifyForm(browser);
+    return verifyForm(browser, false, form.get("invite") || "");
   }
   if (path === "/buyer/verify") {
     if (!withinLimit("verify-ip", ip, 50, windowMs)) return error("Too many requests. Try again in 15 minutes.", 429);
     const session = verifyCode(browser, form.get("code") || "");
-    return session ? redirect("/buyer", { "Set-Cookie": cookie("session", session, sessionSeconds) }) : verifyForm(browser, true);
+    return session ? redirect("/buyer", { "Set-Cookie": cookie("session", session, sessionSeconds) }) : verifyForm(browser, true, form.get("invite") || "");
   }
   if (!b) return error("Sign in to your buyer portal.");
   if (path === "/buyer/packages" || path === "/buyer/contact-email" || path === "/buyer/website/settings") {

@@ -16,6 +16,7 @@
 //   GET  /guide /styles.css /favicon.svg /wizard.js /chat.js /chat.css /healthz
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inviteExpired } from "./invite-renewal";
 import { ANY_MOCK, CODE_RE, CONFIG, db, extractCode, findBuyer, productionGuard, siteUrlWarnings, type Buyer } from "./lib";
 import { loadContent } from "./content";
 import { chatEnabled, chatReply, parseChatBody } from "./chat";
@@ -31,7 +32,7 @@ import { readBody } from "./form-body";
 import { launchPreviewRoute } from "./launch-preview";
 import { buyerPortalRoute } from "./buyer-portal";
 import { twinProvision } from "./twin-portal";
-import { inactivePage, startRoute } from "./genericlink";
+import { expiredPage, inactivePage, startRoute } from "./genericlink";
 import { ticketsApi } from "./tickets";
 import { brokerApi } from "./broker";
 import { domainLinkApi } from "./domainlink";
@@ -39,6 +40,7 @@ import { MAX_SYNC_BODY, bearerOf, buyerBySyncToken, ownerResetLink, receive } fr
 import { checkedAppSource, bundleSignatureOk, latestRelease, packageOf, signBundleUrl, sourceDownload, sourceUrlFor } from "./releases";
 import { startAlerts } from "./alerts";
 import { DEMO, DEMO_KEY, DemoOffline, demoBuyer, demoDashboard } from "./demo";
+import { publicOfferRoute } from "./public-offer";
 import { serveOwnHost, tlsAllowedResponse } from "./hosts";
 import { consumeState, exchangeCode, isProvider, markStateUsed, mockOAuthRoute, oauthEnabled, oauthStart, readBrowserCookie, type OAuthProvider } from "./oauth";
 import { oauthComplete, oauthGuard, OAUTH_STEP } from "./setup";
@@ -166,6 +168,7 @@ function lookupBuyer(code: string, ip: string): { buyer?: Buyer; error?: Respons
     return { error: retry ? tooMany(retry) : html(badCodePage(), 404) };
   }
   if (b.revoked_at) return { error: html(b.style === "neutral" ? inactivePage("neutral") : revokedPage(), 410) };
+  if (inviteExpired(b)) return { error: html(expiredPage(), 410) };
   return { buyer: b };
 }
 
@@ -197,6 +200,8 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
 
   // Caddy asks here before getting a certificate for a buyer's own domain (internal only), then their own domain serves their wizard (hosts.ts).
   if (path === "/api/tls-allowed") return tlsAllowedResponse(req, url);
+  const publicOffer = publicOfferRoute(req, url);
+  if (publicOffer) return publicOffer;
   const own = await serveOwnHost(req, (r) => handle(r, srv));
   if (own) return own;
 
@@ -258,6 +263,7 @@ async function handle(req: Request, srv: Bun.Server<unknown>): Promise<Response>
     if (!c.ok) return html(oauthLostPage(), 400, clear);
     const b = db().query("SELECT * FROM buyers WHERE id = ?").get(c.buyerId) as Buyer | null;
     if (!b || b.revoked_at) return html(badCodePage(), 404, clear);
+    if (inviteExpired(b)) return html(expiredPage(), 410, clear);
     const step = OAUTH_STEP[p];
     const back = `/setup/${b.code}?step=${step}`;
     let flash: SetupData["flash"] | null = null;

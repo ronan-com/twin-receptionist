@@ -113,3 +113,32 @@ export function websiteSettingsForm(buyerId: number, csrfToken: string): string 
     </section>`;
   }).deferred();
 }
+
+/** Operator-side target industry. Same list and revision check as the buyer form; the other saved fields are kept as they are. */
+export function saveOperatorIndustry(buyerId: number, form: Record<string, string>): Result {
+  const i = form.industry ?? "", revision = form.industryRevision ?? "";
+  if (!validIndustry(i) || !/^(0|[1-9]\d{0,15})$/.test(revision) || !Number.isSafeInteger(Number(revision)))
+    return { ok: false, status: 400, message: "Choose a supported industry, and reload the form if it expired." };
+  return db().transaction((): Result => {
+    if (!db().query("SELECT 1 FROM buyers WHERE id=? AND revoked_at IS NULL AND demo=0").get(buyerId))
+      return { ok: false, status: 403, message: "The industry cannot be set for this agency." };
+    let current: WebsiteSettings;
+    try { current = getWebsiteSettings(buyerId); } catch { return { ok: false, status: 409, message: "Website settings need review before saving." }; }
+    if (current.revision !== Number(revision)) return { ok: false, status: 409, message: "Website settings changed. Reload and review the current details." };
+    if (current.revision >= Number.MAX_SAFE_INTEGER) return { ok: false, status: 409, message: "Website settings need review before saving." };
+    table();
+    db().query(`INSERT INTO agency_website_settings(buyer_id,preset,industry,public_email,public_phone,revision,confirmed_at)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(buyer_id) DO UPDATE SET industry=excluded.industry,revision=excluded.revision`)
+      .run(buyerId, current.preset, i, current.email, current.phone, current.revision + 1, now());
+    return { ok: true };
+  }).immediate();
+}
+export function operatorIndustryForm(buyerId: number, csrf: string, action: string): string {
+  let s: WebsiteSettings;
+  try { s = getWebsiteSettings(buyerId); } catch { return `<p class="hint">Website settings need review before the industry can be changed.</p>`; }
+  return `<form method="post" action="${esc(action)}" class="body" id="target-industry">${csrf}
+  <input type="hidden" name="industryRevision" value="${s.revision}">
+  <label class="f" for="target-industry-select">Target industry</label>
+  <select id="target-industry-select" name="industry">${websiteIndustries.map(v => `<option value="${esc(v)}"${v === s.industry ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
+  <div class="nav"><span></span><div class="right"><button class="btn o" type="submit">Save industry</button></div></div></form>`;
+}

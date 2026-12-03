@@ -7,7 +7,10 @@ COPY package.json bun.lock ./
 RUN bun install --production --frozen-lockfile
 # The app code and public/; content/ too if you copied the how-tos in (see README).
 COPY . .
-RUN mkdir -p /data /incoming && chown bun:bun /data
+# The host can unpack release files under umask 077. The service runs as bun.
+RUN find /app -path /app/node_modules -prune -o -type d -exec chmod a+rx {} + \
+ && find /app -path /app/node_modules -prune -o -type f -exec chmod a+r {} + \
+ && mkdir -p /data /incoming && chown bun:bun /data
 USER bun
 VOLUME /data
 EXPOSE 4500

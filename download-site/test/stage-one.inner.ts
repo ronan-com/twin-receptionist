@@ -206,8 +206,10 @@ if (mode === "on") {
     expect(getLaunchPlan(b.id)).toEqual(launchRecord(b.id).plan);
     expect(getLaunchPlan(-1)).toMatchObject({ brand: "", website: "", domain: "", websiteState: "pending" });
     const progress = (html: string) => html.match(/<dl class="launch-progress">[\s\S]*?<\/dl>\s*<p class="launch-next">[^]*?<\/p>/)![0];
-    const list = progress(await (await route("/admin", a.cookie)).text());
-    expect(progress(await (await route(base, a.cookie)).text())).toBe(list);
+    const listPage = await (await route("/admin", a.cookie)).text();
+    expect(listPage).not.toContain("launch-progress"); // The list is one short row: the full progress is on the agency's page.
+    expect(listPage).toContain(`href="${base}/email"`);
+    const list = progress(await (await route(base, a.cookie)).text());
     for (const field of ["Not invited yet", "welcome", form.launchBrand, "In build", form.launchWebsite, form.launchDomain,
       "Installed", "Last check-in", "No existing setup link", base + "/email"]) expect(list).toContain(field);
     const s = getSetup(b.id);

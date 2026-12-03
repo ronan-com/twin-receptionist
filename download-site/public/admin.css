@@ -182,3 +182,13 @@ body.adm.console .admshell { max-width: 1240px; margin: 0 0 0 253px; padding: 34
 }
 @media (max-width: 480px) { .console .metric strong { font-size: 26px; } .console .admshell h1, .console .agh h1 { font-size: 26px; } }
 @media (prefers-reduced-motion: reduce) { .console .side { transition: none; } }
+
+/* ===== Agencies list: one short row each, readable text. Full details are on the agency's page. ===== */
+.adm .records.buyers td { font-size: 15px; line-height: 1.35; padding: 9px 12px; vertical-align: middle; max-width: none; }
+.adm .records.buyers th { font-size: 12.5px; padding: 9px 12px; white-space: nowrap; }
+.adm .records.buyers .agname { display: block; }
+.adm .records.buyers .agname > a:first-child { font-size: 16px; }
+.adm .records.buyers .agsub, .adm .records.buyers .aglive { display: block; max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm .records.buyers .agsub { color: var(--muted); font-size: 13.5px; }
+.adm .records.buyers .hint { font-size: 13.5px; margin: 0; }
+@media (min-width: 761px) { .adm .records.buyers td:nth-child(5) { white-space: nowrap; } }

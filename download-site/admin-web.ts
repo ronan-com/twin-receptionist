@@ -308,7 +308,6 @@ function launchPlanFields(plan: LaunchPlan = { domain: "", website: "", websiteS
 
 function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: ReturnType<typeof launchRecord>) {
   const { plan, twin, linked, conflict } = record;
-  const base = `/admin/b/${b.id}`;
   const installed = s.phase === "done" || !!s.installedAt || !!snap;
   const fields = [
     ["Brand", record.brandNeedsReview ? `Needs review (up to ${BRAND_MAX} characters)` : plan.brand || s.brand?.productName || "Pending"],
@@ -321,6 +320,14 @@ function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: Ret
   ];
   if (twin?.status) fields.push(["Existing status", twin.status]);
   if (twin?.invitation) fields.push(["Existing invitation", twin.invitation]);
+  const next = launchNext(b, s, installed, record);
+  return `<dl class="launch-progress">${fields.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+<p class="launch-next">Next: <a href="${next[1]}">${next[0]}</a></p>`;
+}
+/** The one thing to do next for an agency: shown in its list row and on its page. */
+function launchNext(b: Buyer, s: SetupData, installed: boolean, record: ReturnType<typeof launchRecord>): string[] {
+  const { plan, twin, conflict } = record;
+  const base = `/admin/b/${b.id}`;
   let next = ["Open support tools", base + "?tab=support"];
   if (b.revoked_at) next = ["Review disabled link", base + "?tab=settings"];
   else if (conflict) next = ["Review existing link", base + "#agency-ids"];
@@ -330,8 +337,7 @@ function launchProgress(b: Buyer, s: SetupData, snap: Stored | null, record: Ret
   else if (!installed && !b.invited_at && s.step === "welcome" && !twin?.invitation) next = ["Review invitation", base + "/email"];
   else if (!installed) next = ["Review setup step", base + "?tab=setup"];
   else if (!plan.domain || plan.websiteState !== "published") next = ["Update launch plan", base + "#launch-plan"];
-  return `<dl class="launch-progress">${fields.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-<p class="launch-next">Next: <a href="${next[1]}">${next[0]}</a></p>`;
+  return next;
 }
 
 function reviewSection() {
@@ -374,14 +380,20 @@ function listPage(sid: string, email: string, q: string, filter: string, flash =
   const snaps = allSnapshots();
   const syncing = all.filter((r) => seen(snaps.get(r.b.id) ?? null) === "live").length;
   const help = needsHelp();
-  const tr = shown.map((r) => { const st = snaps.get(r.b.id) ?? null; return `<tr>
-<td data-l="Agency"><a href="/admin/b/${r.b.id}"><b>${esc(r.b.name)}</b></a>${help.has(r.b.id) ? ` <a class="pill failed" href="/admin/tickets/${help.get(r.b.id)}" title="They asked for a person during setup">Needs help</a>` : ""}${problemBadge(st)}<br><span class="hint">${esc([r.s.brand?.productName, r.b.email].filter(Boolean).join(" · "))}</span></td>
-<td data-l="${planning ? "Launch progress" : "Status"}">${pill(r.status)}${planning ? launchProgress(r.b, r.s, st, plans.get(r.b.id)!) : r.b.invited_at ? `<br><span class="hint">Invited ${esc(when(r.b.invited_at))}</span>` : r.status === "live" || r.status === "revoked" ? "" : `<br><span class="hint">Not invited yet</span>`}</td>
-<td data-l="Live at">${r.live ? `<a href="${esc(r.live)}" target="_blank" rel="noopener noreferrer">${esc(r.live.replace(/^https?:\/\//, ""))}</a>` : ""}</td>
+  // One short line per agency. Everything else (full launch progress, version, updates, activity) is on the agency's page.
+  const tr = shown.map((r) => {
+    const st = snaps.get(r.b.id) ?? null;
+    const auto = autoState(st);
+    const sub = [r.s.brand?.productName, r.b.email].filter(Boolean).join(" · ");
+    const next = planning ? launchNext(r.b, r.s, r.s.phase === "done" || !!r.s.installedAt || !!st, plans.get(r.b.id)!) : null;
+    const invited = r.b.invited_at ? `Invited ${when(r.b.invited_at)}` : r.status === "live" || r.status === "revoked" ? "" : "Not invited yet";
+    return `<tr>
+<td data-l="Agency"><span class="agname"><a href="/admin/b/${r.b.id}"><b>${esc(r.b.name)}</b></a>${help.has(r.b.id) ? ` <a class="pill failed" href="/admin/tickets/${help.get(r.b.id)}" title="They asked for a person during setup">Needs help</a>` : ""}${problemBadge(st)}${auto.tone === "bad" ? ` <span class="pill failed" title="${esc(auto.text)}">Update failed</span>` : ""}</span><span class="agsub" title="${esc(sub)}">${esc(sub)}</span></td>
+<td data-l="Status">${pill(r.status)}</td>
+<td data-l="${planning ? "Next step" : "Invitation"}">${next ? `<a href="${next[1]}">${next[0]}</a>` : esc(invited)}</td>
+<td data-l="Live at">${r.live ? `<a class="aglive" href="${esc(r.live)}" title="${esc(r.live)}" target="_blank" rel="noopener noreferrer">${esc(r.live.replace(/^https?:\/\//, ""))}</a>` : ""}</td>
 <td data-l="Sync">${syncCell(st)}</td>
-<td data-l="Version">${versionCell(r.b, r.s) || esc(st?.snap.appVersion || "")}${st ? `<br><span class="hint ${autoState(st).tone === "bad" ? "bad" : ""}">${esc(autoState(st).text)}</span>` : ""}</td>
-<td data-l="Calls 7d">${st ? st.snap.counts.calls7d : ""}</td>
-<td data-l="Last activity">${esc(when(r.updated))}</td></tr>`; }).join("");
+<td data-l="Calls 7d">${st ? st.snap.counts.calls7d : ""}</td></tr>`; }).join("");
   return page("Agencies", `${flash}${planning ? metricsCards(all) : ""}
 ${planning && !personalHash(email) && canSetPassword(sid, email) ? notice("info", '<a href="/admin/settings">Set your personal password</a> in Settings.') : ""}
 <section class="card">
@@ -391,7 +403,7 @@ ${planning && !personalHash(email) && canSetPassword(sid, email) ? notice("info"
   <select name="status" aria-label="Only show this status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}"${s === filter ? " selected" : ""}>${s} (${counts[s]})</option>`).join("")}</select>
   <button class="btn o" type="submit">Search</button>${q || filter ? ` <a class="hint" href="/admin">Clear</a>` : ""}
 </form>
-${shown.length ? `<div class="xscroll"><table class="records buyers"><thead><tr><th>Agency</th><th>${planning ? "Launch progress" : "Status"}</th><th>Live at</th><th>Sync</th><th>Version</th><th>Calls 7d</th><th>Last activity</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="hint">${all.length ? "No agencies match." : "No agencies yet. Make one below."}</p>`}
+${shown.length ? `<div class="xscroll"><table class="records buyers"><thead><tr><th>Agency</th><th>Status</th><th>${planning ? "Next step" : "Invitation"}</th><th>Live at</th><th>Sync</th><th>Calls 7d</th></tr></thead><tbody>${tr}</tbody></table></div>` : `<p class="hint">${all.length ? "No agencies match." : "No agencies yet. Make one below."}</p>`}
 </section>
 ${planning ? reviewSection() : ""}
 <section class="card" id="new-agency">
